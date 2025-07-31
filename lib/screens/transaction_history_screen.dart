@@ -1,6 +1,8 @@
 import 'package:cash_management_app/models/data_model.dart';
+import 'package:cash_management_app/providers/transaction_providers.dart';
 import 'package:cash_management_app/utils/app_theme.dart';
 import 'package:cash_management_app/widgets/glass_card.dart';
+import 'package:cash_management_app/widgets/expiration_status.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_providers.dart';
@@ -17,7 +19,7 @@ class TransactionHistoryScreen extends StatefulWidget {
 }
 
 class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
-  String _selectedFilter = 'all'; // all, cash, payment, transfer
+  String _selectedFilter = 'all'; // all, cash, third_party, bank_transfer, transactions
 
   @override
   void initState() {
@@ -26,18 +28,23 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     if (widget.user != null) {
       // Charger les données si pas déjà fait
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final transactionsProvider = context.read<TransactionsProvider>();
-        final cashRequestsProvider = context.read<CashRequestsProvider>();
-        
-        if (transactionsProvider.transactions.isEmpty) {
-          transactionsProvider.loadTransactions(widget.user!.accountNumber);
-        }
-        
-        if (cashRequestsProvider.cashRequests.isEmpty) {
-          cashRequestsProvider.loadCashRequests(userAccount: widget.user!.accountNumber);
-        }
+        _loadAllData();
       });
     }
+  }
+
+  Future<void> _loadAllData() async {
+    final transactionsProvider = context.read<TransactionsProvider>();
+    final cashRequestsProvider = context.read<CashRequestsProvider>();
+    final thirdPartyProvider = context.read<ThirdPartyPaymentProvider>();
+    final bankTransferProvider = context.read<BankTransferProvider>();
+    
+    await Future.wait([
+      transactionsProvider.loadTransactions(widget.user!.accountNumber),
+      cashRequestsProvider.loadCashRequests(userAccount: widget.user!.accountNumber),
+      thirdPartyProvider.loadThirdPartyPaymentRequests(userAccount: widget.user!.accountNumber),
+      bankTransferProvider.loadBankTransferRequests(userAccount: widget.user!.accountNumber),
+    ]);
   }
 
   @override
@@ -67,10 +74,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _refreshData,
-        child: Consumer2<TransactionsProvider, CashRequestsProvider>(
-          builder: (context, transactionsProvider, cashRequestsProvider, child) {
+        child: Consumer4<TransactionsProvider, CashRequestsProvider, ThirdPartyPaymentProvider, BankTransferProvider>(
+          builder: (context, transactionsProvider, cashRequestsProvider, thirdPartyProvider, bankTransferProvider, child) {
             
-            if (transactionsProvider.isLoading || cashRequestsProvider.isLoading) {
+            if (transactionsProvider.isLoading || cashRequestsProvider.isLoading || 
+                thirdPartyProvider.isLoading || bankTransferProvider.isLoading) {
               return Center(
                 child: CircularProgressIndicator(
                   valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
@@ -86,14 +94,16 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             }
 
             final transactions = transactionsProvider.transactions;
-            final cashRequests = widget.user != null
-              ? cashRequestsProvider.cashRequests.where((req) => 
-                  req.userAccount == widget.user!.accountNumber ||
-                  req.merchantId == widget.user!.accountNumber
-                ).toList()
-              : cashRequestsProvider.cashRequests;
+            final cashRequests = cashRequestsProvider.cashRequests;
+            final thirdPartyRequests = thirdPartyProvider.paymentRequests;
+            final bankTransferRequests = bankTransferProvider.transferRequests;
 
-            final filteredItems = _getFilteredItems(transactions, cashRequests);
+            final filteredItems = _getFilteredItems(
+              transactions, 
+              cashRequests, 
+              thirdPartyRequests, 
+              bankTransferRequests
+            );
 
             if (filteredItems.isEmpty) {
               return _buildEmptyState();
@@ -105,7 +115,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                 children: [
                   _buildFilterChips(),
                   SizedBox(height: AppTheme.spacingLg),
-                  _buildStatsSummary(transactions, cashRequests),
+                  _buildStatsSummary(transactions, cashRequests, thirdPartyRequests, bankTransferRequests),
                   SizedBox(height: AppTheme.spacingLg),
                   _buildTransactionsList(filteredItems),
                 ],
@@ -119,13 +129,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
   Future<void> _refreshData() async {
     if (widget.user != null) {
-      final transactionsProvider = context.read<TransactionsProvider>();
-      final cashRequestsProvider = context.read<CashRequestsProvider>();
-      
-      await Future.wait([
-        transactionsProvider.loadTransactions(widget.user!.accountNumber),
-        cashRequestsProvider.loadCashRequests(userAccount: widget.user!.accountNumber),
-      ]);
+      await _loadAllData();
     }
   }
 
@@ -133,8 +137,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     final filters = [
       {'key': 'all', 'label': 'Tout', 'icon': Icons.all_inclusive_rounded},
       {'key': 'cash', 'label': 'Cash', 'icon': Icons.money_rounded},
-      {'key': 'payment', 'label': 'Paiements', 'icon': Icons.payment_rounded},
-      {'key': 'transfer', 'label': 'Virements', 'icon': Icons.account_balance_rounded},
+      {'key': 'third_party', 'label': 'Paiements Tiers', 'icon': Icons.payment_rounded},
+      {'key': 'bank_transfer', 'label': 'Virements', 'icon': Icons.account_balance_rounded},
+      {'key': 'transactions', 'label': 'Transferts', 'icon': Icons.swap_horiz_rounded},
     ];
 
     return SingleChildScrollView(
@@ -187,11 +192,24 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     );
   }
 
-  Widget _buildStatsSummary(List<Transaction> transactions, List<CashRequest> cashRequests) {
-    final totalTransactions = transactions.length + cashRequests.length;
-    final completedTransactions = transactions.where((t) => t.status.toLowerCase() == 'completed' || t.status.toLowerCase() == 'terminé').length +
-                                  cashRequests.where((c) => c.status == 'completed').length;
-    final pendingTransactions = totalTransactions - completedTransactions;
+  Widget _buildStatsSummary(
+    List<Transaction> transactions, 
+    List<CashRequest> cashRequests,
+    List<ThirdPartyPaymentRequest> thirdPartyRequests,
+    List<BankTransferRequest> bankTransferRequests,
+  ) {
+    final totalItems = transactions.length + cashRequests.length + 
+                     thirdPartyRequests.length + bankTransferRequests.length;
+    
+    final completedItems = transactions.where((t) => t.status == 'completed').length +
+                          cashRequests.where((c) => c.status == 'completed').length +
+                          thirdPartyRequests.where((t) => t.status == 'completed').length +
+                          bankTransferRequests.where((b) => b.status == 'completed').length;
+    
+    final pendingItems = transactions.where((t) => t.status == 'pending').length +
+                        cashRequests.where((c) => ['pending', 'matched', 'validated', 'qr_generated'].contains(c.status)).length +
+                        thirdPartyRequests.where((t) => ['pending', 'assigned', 'processing'].contains(t.status)).length +
+                        bankTransferRequests.where((b) => ['pending', 'assigned', 'processing'].contains(b.status)).length;
 
     return GlassCard(
       child: Column(
@@ -225,13 +243,13 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           Row(
             children: [
               Expanded(
-                child: _buildSummaryItem('Total', totalTransactions, AppColors.primary),
+                child: _buildSummaryItem('Total', totalItems, AppColors.primary),
               ),
               Expanded(
-                child: _buildSummaryItem('Terminées', completedTransactions, AppColors.success),
+                child: _buildSummaryItem('Terminées', completedItems, AppColors.success),
               ),
               Expanded(
-                child: _buildSummaryItem('En cours', pendingTransactions, AppColors.warning),
+                child: _buildSummaryItem('En cours', pendingItems, AppColors.warning),
               ),
             ],
           ),
@@ -301,11 +319,18 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             ),
             itemBuilder: (context, index) {
               final item = items[index];
+              
               if (item is Transaction) {
                 return _buildTransactionTile(item);
-              } else {
-                return _buildCashRequestTile(item as CashRequest);
+              } else if (item is CashRequest) {
+                return _buildCashRequestTile(item);
+              } else if (item is ThirdPartyPaymentRequest) {
+                return _buildThirdPartyRequestTile(item);
+              } else if (item is BankTransferRequest) {
+                return _buildBankTransferTile(item);
               }
+              
+              return SizedBox.shrink();
             },
           ),
         ],
@@ -336,7 +361,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                transaction.description,
+                transaction.description ?? 'Transaction',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
@@ -350,6 +375,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   color: AppColors.textSecondary,
                 ),
               ),
+              if (transaction.referenceType != null)
+                Text(
+                  'Type: ${_getTransactionTypeLabel(transaction.transactionType)}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
             ],
           ),
         ),
@@ -371,7 +405,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                 borderRadius: BorderRadius.circular(AppTheme.radiusSm),
               ),
               child: Text(
-                transaction.status,
+                _getStatusLabel(transaction.status),
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
@@ -434,6 +468,13 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                       fontWeight: FontWeight.w500,
                     ),
                   ),
+                if (['validated', 'qr_generated'].contains(request.status)) ...[
+                  SizedBox(height: 4),
+                  ExpirationStatusWidget(
+                    request: request,
+                    showDetails: false,
+                  ),
+                ],
               ],
             ),
           ),
@@ -480,6 +521,171 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     );
   }
 
+  Widget _buildThirdPartyRequestTile(ThirdPartyPaymentRequest request) {
+    return Row(
+      children: [
+        Container(
+          padding: EdgeInsets.all(AppTheme.spacingXs),
+          decoration: BoxDecoration(
+            color: AppColors.warning.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+          ),
+          child: Icon(
+            Icons.payment_rounded,
+            color: AppColors.warning,
+            size: 20,
+          ),
+        ),
+        SizedBox(width: AppTheme.spacingMd),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Paiement à ${request.beneficiaryName}',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              Text(
+                request.description,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                _formatDateTime(request.createdAt),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              '-${request.amount.toStringAsFixed(0)} FCFA',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.accent,
+              ),
+            ),
+            Container(
+              padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingXs, vertical: AppTheme.spacing2xs),
+              decoration: BoxDecoration(
+                color: _getThirdPartyStatusColor(request.status).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              ),
+              child: Text(
+                _getThirdPartyStatusText(request.status),
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: _getThirdPartyStatusColor(request.status),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBankTransferTile(BankTransferRequest request) {
+    return Row(
+      children: [
+        Container(
+          padding: EdgeInsets.all(AppTheme.spacingXs),
+          decoration: BoxDecoration(
+            color: AppColors.info.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+          ),
+          child: Icon(
+            Icons.account_balance_rounded,
+            color: AppColors.info,
+            size: 20,
+          ),
+        ),
+        SizedBox(width: AppTheme.spacingMd),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Virement vers ${request.bankName}',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              Text(
+                '****${request.bankAccountNumber.substring(request.bankAccountNumber.length - 4)}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              Text(
+                _formatDateTime(request.createdAt),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              '-${request.totalAmount.toStringAsFixed(0)} FCFA',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.accent,
+              ),
+            ),
+            if (request.fees > 0)
+              Text(
+                'Frais: ${request.fees.toStringAsFixed(0)} FCFA',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            Container(
+              padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingXs, vertical: AppTheme.spacing2xs),
+              decoration: BoxDecoration(
+                color: _getBankTransferStatusColor(request.status).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              ),
+              child: Text(
+                _getBankTransferStatusText(request.status),
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: _getBankTransferStatusColor(request.status),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _buildEmptyState() {
     return Center(
       child: GlassCard(
@@ -518,7 +724,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => QRCodeDisplayScreen(
+          builder: (context) => QRDisplayScreen(
             request: request,
             user: widget.user!,
           ),
@@ -527,28 +733,63 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     }
   }
 
-  List<dynamic> _getFilteredItems(List<Transaction> transactions, List<CashRequest> cashRequests) {
+  List<dynamic> _getFilteredItems(
+    List<Transaction> transactions, 
+    List<CashRequest> cashRequests,
+    List<ThirdPartyPaymentRequest> thirdPartyRequests,
+    List<BankTransferRequest> bankTransferRequests,
+  ) {
     List<dynamic> allItems = [];
 
     switch (_selectedFilter) {
       case 'cash':
         allItems.addAll(cashRequests);
         break;
-      case 'payment':
-        allItems.addAll(transactions.where((t) => t.type == 'payment'));
+      case 'third_party':
+        allItems.addAll(thirdPartyRequests);
         break;
-      case 'transfer':
-        allItems.addAll(transactions.where((t) => t.type.contains('transfer')));
+      case 'bank_transfer':
+        allItems.addAll(bankTransferRequests);
+        break;
+      case 'transactions':
+        allItems.addAll(transactions);
         break;
       default: // 'all'
         allItems.addAll(transactions);
         allItems.addAll(cashRequests);
+        allItems.addAll(thirdPartyRequests);
+        allItems.addAll(bankTransferRequests);
     }
 
     // Trier par date (plus récent en premier)
     allItems.sort((a, b) {
-      final dateA = a is Transaction ? a.createdAt : (a as CashRequest).createdAt;
-      final dateB = b is Transaction ? b.createdAt : (b as CashRequest).createdAt;
+      DateTime dateA;
+      DateTime dateB;
+      
+      if (a is Transaction) {
+        dateA = a.createdAt;
+      } else if (a is CashRequest) {
+        dateA = a.createdAt;
+      } else if (a is ThirdPartyPaymentRequest) {
+        dateA = a.createdAt;
+      } else if (a is BankTransferRequest) {
+        dateA = a.createdAt;
+      } else {
+        dateA = DateTime.now();
+      }
+      
+      if (b is Transaction) {
+        dateB = b.createdAt;
+      } else if (b is CashRequest) {
+        dateB = b.createdAt;
+      } else if (b is ThirdPartyPaymentRequest) {
+        dateB = b.createdAt;
+      } else if (b is BankTransferRequest) {
+        dateB = b.createdAt;
+      } else {
+        dateB = DateTime.now();
+      }
+      
       return dateB.compareTo(dateA);
     });
 
@@ -583,8 +824,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
               
               _buildFilterOption('all', 'Toutes les transactions', Icons.all_inclusive_rounded),
               _buildFilterOption('cash', 'Transactions en cash', Icons.money_rounded),
-              _buildFilterOption('payment', 'Paiements', Icons.payment_rounded),
-              _buildFilterOption('transfer', 'Virements bancaires', Icons.account_balance_rounded),
+              _buildFilterOption('third_party', 'Paiements tiers', Icons.payment_rounded),
+              _buildFilterOption('bank_transfer', 'Virements bancaires', Icons.account_balance_rounded),
+              _buildFilterOption('transactions', 'Transferts internes', Icons.swap_horiz_rounded),
               
               SizedBox(height: AppTheme.spacingLg),
               Row(
@@ -633,19 +875,33 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     );
   }
 
+  // Méthodes de mapping des statuts
   Color _getStatusColor(String status) {
     switch (status.toLowerCase()) {
-      case 'terminé':
       case 'completed':
         return AppColors.success;
-      case 'en cours':
       case 'pending':
         return AppColors.warning;
-      case 'rejeté':
-      case 'rejected':
+      case 'failed':
+      case 'cancelled':
         return AppColors.error;
       default:
         return AppColors.textSecondary;
+    }
+  }
+
+  String _getStatusLabel(String status) {
+    switch (status.toLowerCase()) {
+      case 'completed':
+        return 'Terminé';
+      case 'pending':
+        return 'En cours';
+      case 'failed':
+        return 'Échoué';
+      case 'cancelled':
+        return 'Annulé';
+      default:
+        return status;
     }
   }
 
@@ -660,6 +916,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       case 'pending':
         return AppColors.warning;
       case 'rejected':
+      case 'cancelled':
         return AppColors.error;
       default:
         return AppColors.textSecondary;
@@ -680,8 +937,101 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         return 'En attente';
       case 'rejected':
         return 'Rejeté';
+      case 'cancelled':
+        return 'Annulé';
       default:
         return status;
+    }
+  }
+
+  Color _getThirdPartyStatusColor(String status) {
+    switch (status) {
+      case 'completed':
+        return AppColors.success;
+      case 'processing':
+        return AppColors.info;
+      case 'pending':
+      case 'assigned':
+        return AppColors.warning;
+      case 'rejected':
+      case 'cancelled':
+        return AppColors.error;
+      default:
+        return AppColors.textSecondary;
+    }
+  }
+
+  String _getThirdPartyStatusText(String status) {
+    switch (status) {
+      case 'completed':
+        return 'Terminé';
+      case 'processing':
+        return 'En traitement';
+      case 'assigned':
+        return 'Assigné';
+      case 'pending':
+        return 'En attente';
+      case 'rejected':
+        return 'Rejeté';
+      case 'cancelled':
+        return 'Annulé';
+      default:
+        return status;
+    }
+  }
+
+  Color _getBankTransferStatusColor(String status) {
+    switch (status) {
+      case 'completed':
+        return AppColors.success;
+      case 'processing':
+        return AppColors.info;
+      case 'pending':
+      case 'assigned':
+        return AppColors.warning;
+      case 'rejected':
+      case 'cancelled':
+        return AppColors.error;
+      default:
+        return AppColors.textSecondary;
+    }
+  }
+
+  String _getBankTransferStatusText(String status) {
+    switch (status) {
+      case 'completed':
+        return 'Terminé';
+      case 'processing':
+        return 'En traitement';
+      case 'assigned':
+        return 'Assigné';
+      case 'pending':
+        return 'En attente';
+      case 'rejected':
+        return 'Rejeté';
+      case 'cancelled':
+        return 'Annulé';
+      default:
+        return status;
+    }
+  }
+
+  String _getTransactionTypeLabel(String transactionType) {
+    switch (transactionType) {
+      case 'cash_deposit':
+        return 'Dépôt cash';
+      case 'cash_withdrawal':
+        return 'Retrait cash';
+      case 'third_party_payment':
+        return 'Paiement tiers';
+      case 'bank_transfer':
+        return 'Virement bancaire';
+      case 'internal_transfer':
+        return 'Transfert interne';
+      case 'fee':
+        return 'Frais';
+      default:
+        return transactionType;
     }
   }
 

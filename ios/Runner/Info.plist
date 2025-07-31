@@ -45,5 +45,9 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Cette application a besoin d'accéder à la caméra pour scanner les codes QR sécurisés</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Accès microphone pour une meilleure expérience de scan</string>
 </dict>
 </plist>

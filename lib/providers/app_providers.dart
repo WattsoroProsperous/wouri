@@ -1,386 +1,24 @@
-import 'package:cash_management_app/models/data_model.dart';
-import 'package:flutter/foundation.dart';
 import 'dart:async';
+
+import 'package:cash_management_app/models/data_model.dart';
+import 'package:cash_management_app/providers/auth_provider.dart';
+import 'package:cash_management_app/providers/transaction_providers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' hide User;
+
+import '../services/custom_auth_service.dart';
 import '../services/database_service.dart';
-import '../services/custom_auth_service.dart'; // NOUVEAU SERVICE
 
 // =====================================================
-// AUTH PROVIDER AMÉLIORÉ AVEC SYSTÈME PERSONNALISÉ
+// AUTH PROVIDER AVEC SYSTÈME PERSONNALISÉ AMÉLIORÉ
 // =====================================================
 
-class AuthProvider with ChangeNotifier {
-  final CustomAuthService _authService = CustomAuthService();
-  final DatabaseService _databaseService = DatabaseService();
-  
-  DatabaseService get databaseService => _databaseService;
-  CustomAuthService get authService => _authService;
 
-  User? _currentUser;
-  AuthSession? _currentSession;
-  bool _isLoading = false;
-  String? _errorMessage;
-  Timer? _sessionWatcher;
 
-  // Getters
-  User? get currentUser => _currentUser;
-  AuthSession? get currentSession => _currentSession;
-  bool get isLoading => _isLoading;
-  bool get isAuthenticated => _authService.isAuthenticated && _currentUser != null;
-  String? get errorMessage => _errorMessage;
 
-  // Getters pour la session
-  bool get hasValidSession => _currentSession != null && !_currentSession!.isExpired;
-  Duration? get sessionTimeRemaining {
-    if (_currentSession == null) return null;
-    final now = DateTime.now();
-    if (now.isAfter(_currentSession!.expiresAt)) return null;
-    return _currentSession!.expiresAt.difference(now);
-  }
-
-  // =====================================================
-  // MÉTHODES D'AUTHENTIFICATION
-  // =====================================================
-
-  Future<bool> signIn(String email, String password) async {
-    _setLoading(true);
-    _clearError();
-
-    try {
-      // Validation des entrées
-      if (email.trim().isEmpty || password.isEmpty) {
-        _setError('Veuillez remplir tous les champs');
-        return false;
-      }
-
-      if (!_isValidEmail(email)) {
-        _setError('Format d\'email invalide');
-        return false;
-      }
-
-      print('🔐 Tentative de connexion: $email');
-
-      // Utiliser le service d'authentification personnalisé
-      final result = await _authService.signIn(email.trim(), password);
-
-      if (result.success && result.user != null) {
-        _currentUser = result.user;
-        _currentSession = result.session;
-        
-        // Démarrer la surveillance de session
-        _startSessionWatcher();
-        
-        print('✅ Connexion réussie: ${_currentUser!.name}');
-        _setLoading(false);
-        notifyListeners();
-        return true;
-      } else {
-        _setError(result.message ?? 'Erreur de connexion');
-        return false;
-      }
-
-    } catch (e) {
-      print('❌ Erreur signIn: $e');
-      _setError(_getReadableError(e.toString()));
-      return false;
-    }
-  }
-
-  Future<bool> signUp({
-    required String email,
-    required String password,
-    required String name,
-    required String location,
-    required bool isTrustedCompany,
-    String? phone,
-    double? latitude,
-    double? longitude,
-  }) async {
-    _setLoading(true);
-    _clearError();
-
-    try {
-      // Validations
-      final validationError = _validateSignUpData(
-        email: email,
-        password: password,
-        name: name,
-        location: location,
-      );
-
-      if (validationError != null) {
-        _setError(validationError);
-        return false;
-      }
-
-      // Vérifier si l'email existe déjà
-      final emailExists = await _authService.checkEmailExists(email.trim());
-      if (emailExists) {
-        _setError('Cet email est déjà utilisé');
-        return false;
-      }
-
-      print('📝 Tentative d\'inscription: $email');
-
-      // Utiliser le service d'authentification personnalisé
-      final result = await _authService.signUp(
-        email: email.trim(),
-        password: password,
-        name: name.trim(),
-        location: location.trim(),
-        isTrustedCompany: isTrustedCompany,
-        phone: phone?.trim(),
-        latitude: latitude,
-        longitude: longitude,
-      );
-
-      if (result.success && result.user != null) {
-        _currentUser = result.user;
-        _currentSession = result.session;
-        
-        // Démarrer la surveillance de session si connecté
-        if (_currentSession != null) {
-          _startSessionWatcher();
-        }
-        
-        print('✅ Inscription réussie: ${_currentUser!.name}');
-        _setLoading(false);
-        notifyListeners();
-        return true;
-      } else {
-        _setError(result.message ?? 'Erreur lors de la création du compte');
-        return false;
-      }
-
-    } catch (e) {
-      print('❌ Erreur signUp: $e');
-      _setError(_getReadableError(e.toString()));
-      return false;
-    }
-  }
-
-  Future<void> signOut() async {
-    _setLoading(true);
-
-    try {
-      // Arrêter la surveillance de session
-      _stopSessionWatcher();
-      
-      await _authService.signOut();
-      
-      _currentUser = null;
-      _currentSession = null;
-      _clearError();
-      
-      print('👋 Déconnexion réussie');
-    } catch (e) {
-      print('❌ Erreur signOut: $e');
-      _setError(_getReadableError(e.toString()));
-    }
-
-    _setLoading(false);
-    notifyListeners();
-  }
-
-  Future<void> checkAuthStatus() async {
-    _setLoading(true);
-    _clearError();
-
-    try {
-      print('🔍 Vérification du statut d\'authentification...');
-      
-      final isAuthenticated = await _authService.checkAuthStatus();
-      
-      if (isAuthenticated) {
-        _currentUser = _authService.currentUser;
-        _currentSession = _authService.currentSession;
-        
-        // Démarrer la surveillance de session
-        _startSessionWatcher();
-        
-        print('✅ Utilisateur connecté: ${_currentUser?.name}');
-      } else {
-        _currentUser = null;
-        _currentSession = null;
-        print('❌ Aucune session valide trouvée');
-      }
-
-    } catch (e) {
-      print('❌ Erreur checkAuthStatus: $e');
-      _currentUser = null;
-      _currentSession = null;
-      _setError(_getReadableError(e.toString()));
-    }
-
-    _setLoading (false);
-    notifyListeners();
-  }
-
-  Future<void> refreshUser() async {
-    if (_currentUser == null) return;
-
-    try {
-      final success = await _authService.refreshUser();
-      if (success) {
-        _currentUser = _authService.currentUser;
-        print('✅ Données utilisateur rafraîchies: ${_currentUser!.balance} FCFA');
-        notifyListeners();
-      }
-    } catch (e) {
-      print('❌ Erreur refreshUser: $e');
-    }
-  }
-
-  // =====================================================
-  // MÉTHODES DE VALIDATION
-  // =====================================================
-
-  Future<bool> checkEmailAvailability(String email) async {
-    try {
-      return !(await _authService.checkEmailExists(email.trim()));
-    } catch (e) {
-      print('❌ Erreur vérification email: $e');
-      return false;
-    }
-  }
-
-  bool _isValidEmail(String email) {
-    return RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email.trim());
-  }
-
-  String? _validateSignUpData({
-    required String email,
-    required String password,
-    required String name,
-    required String location,
-  }) {
-    if (email.trim().isEmpty || password.isEmpty || name.trim().isEmpty || location.trim().isEmpty) {
-      return 'Veuillez remplir tous les champs obligatoires';
-    }
-
-    if (password.length < 6) {
-      return 'Le mot de passe doit contenir au moins 6 caractères';
-    }
-
-    if (!_isValidEmail(email)) {
-      return 'Format d\'email invalide';
-    }
-
-    return null;
-  }
-
-  // =====================================================
-  // GESTION DES SESSIONS
-  // =====================================================
-
-  void _startSessionWatcher() {
-    _sessionWatcher?.cancel();
-    _sessionWatcher = Timer.periodic(Duration(minutes: 5), (_) {
-      _checkSessionHealth();
-    });
-    print('🕐 Surveillance de session démarrée');
-  }
-
-  void _stopSessionWatcher() {
-    _sessionWatcher?.cancel();
-    _sessionWatcher = null;
-    print('⏹️ Surveillance de session arrêtée');
-  }
-
-  Future<void> _checkSessionHealth() async {
-    if (_currentSession == null) return;
-
-    // Vérifier si la session expire bientôt (moins de 24h)
-    final timeRemaining = sessionTimeRemaining;
-    if (timeRemaining != null && timeRemaining.inHours < 24) {
-      print('⚠️ Session expire bientôt: ${timeRemaining.inHours}h restantes');
-      await extendSession();
-    }
-
-    // Vérifier si la session est expirée
-    if (_currentSession!.isExpired) {
-      print('❌ Session expirée, déconnexion automatique');
-      await signOut();
-    }
-  }
-
-  Future<void> extendSession() async {
-    if (_currentUser == null || _currentSession == null) return;
-
-    try {
-      // Vérifier que la session est toujours valide
-      final isValid = await _authService.checkAuthStatus();
-      if (isValid) {
-        _currentSession = _authService.currentSession;
-        print('✅ Session étendue');
-        notifyListeners();
-      }
-    } catch (e) {
-      print('❌ Erreur extension session: $e');
-    }
-  }
-
-  // =====================================================
-  // MÉTHODES UTILITAIRES
-  // =====================================================
-
-  void _setLoading(bool loading) {
-    _isLoading = loading;
-    if (!loading) notifyListeners();
-  }
-
-  void _setError(String error) {
-    _errorMessage = error;
-    _isLoading = false;
-    notifyListeners();
-  }
-
-  void _clearError() {
-    _errorMessage = null;
-  }
-
-  void clearError() {
-    _errorMessage = null;
-    notifyListeners();
-  }
-
-  String _getReadableError(String error) {
-    if (error.contains('Email ou mot de passe incorrect')) {
-      return 'Identifiants incorrects. Vérifiez votre email et mot de passe.';
-    } else if (error.contains('Compte verrouillé') || error.contains('Trop de tentatives')) {
-      return 'Compte temporairement verrouillé suite à trop de tentatives. Réessayez plus tard.';
-    } else if (error.contains('Cet email est déjà utilisé')) {
-      return 'Un compte existe déjà avec cet email. Essayez de vous connecter.';
-    } else if (error.contains('Format d\'email invalide')) {
-      return 'Format d\'email invalide. Vérifiez votre saisie.';
-    } else if (error.contains('au moins 6 caractères')) {
-      return 'Le mot de passe doit contenir au moins 6 caractères.';
-    } else if (error.contains('champs obligatoires')) {
-      return 'Veuillez remplir tous les champs obligatoires.';
-    } else if (error.contains('Session expirée')) {
-      return 'Votre session a expiré. Veuillez vous reconnecter.';
-    } else if (error.contains('Supabase non initialisé')) {
-      return 'Problème de connexion. Vérifiez votre connexion internet.';
-    } else if (error.contains('connection') || error.contains('network')) {
-      return 'Problème de réseau. Vérifiez votre connexion internet.';
-    } else {
-      return 'Une erreur inattendue s\'est produite. Réessayez plus tard.';
-    }
-  }
-
-  // =====================================================
-  // NETTOYAGE
-  // =====================================================
-
-  @override
-  void dispose() {
-    _stopSessionWatcher();
-    _authService.dispose();
-    super.dispose();
-  }
-}
 
 // =====================================================
-// USER PROVIDER (INCHANGÉ - FONCTIONNE AVEC LE NOUVEAU SYSTÈME)
+// USER PROVIDER
 // =====================================================
 
 class UserProvider with ChangeNotifier {
@@ -446,28 +84,40 @@ class UserProvider with ChangeNotifier {
 }
 
 // =====================================================
-// CASH REQUESTS PROVIDER (INCHANGÉ)
+// CASH REQUESTS PROVIDER (MIS À JOUR)
 // =====================================================
 
 class CashRequestsProvider with ChangeNotifier {
   final DatabaseService _databaseService = DatabaseService();
-  
+  final AuthProvider _authProvider = AuthProvider();
+  SupabaseClient get _supabase => Supabase.instance.client;
+  final CashRequestExpirationService _expirationService = CashRequestExpirationService();
   List<CashRequest> _cashRequests = [];
   bool _isLoading = false;
   bool _isWatching = false;
   String? _errorMessage;
   StreamSubscription? _subscription;
   String? _currentUserAccount;
-  String? _currentMerchantId;
+  String? _currentMerchantAccount;
 
   List<CashRequest> get cashRequests => _cashRequests;
   bool get isLoading => _isLoading;
   bool get isWatching => _isWatching;
   String? get errorMessage => _errorMessage;
 
-  List<CashRequest> getPendingRequestsForMerchant(String merchantId) {
+   void setLoading(bool loading) {
+    _isLoading = loading;
+    notifyListeners();
+  }
+
+  void setError(String error) {
+    _errorMessage = error;
+    notifyListeners();
+  }
+
+  List<CashRequest> getPendingRequestsForMerchant(String merchantAccount) {
     return _cashRequests.where((req) => 
-      req.merchantId == merchantId && 
+      req.merchantAccount == merchantAccount && 
       req.status == 'matched'
     ).toList();
   }
@@ -480,7 +130,7 @@ class CashRequestsProvider with ChangeNotifier {
     ).toList();
   }
 
-  Future<void> loadCashRequests({String? userAccount, String? merchantId}) async {
+  Future<void> loadCashRequests({String? userAccount, String? merchantAccount}) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
@@ -488,7 +138,7 @@ class CashRequestsProvider with ChangeNotifier {
     try {
       _cashRequests = await _databaseService.getCashRequests(
         userAccount: userAccount,
-        merchantId: merchantId,
+        merchantAccount: merchantAccount,
       );
     } catch (e) {
       _errorMessage = 'Erreur chargement demandes: ${e.toString()}';
@@ -498,22 +148,70 @@ class CashRequestsProvider with ChangeNotifier {
     _isLoading = false;
     notifyListeners();
   }
+  Future<bool> updateCashRequestStatus(
+    String requestId,
+    String newStatus, {
+    String? qrCode,
+    double? adjustedAmount,
+    DateTime? pickupDate,
+    String? merchantNotes,
+    String? merchantAccount,      // ⭐ AJOUT
+    String? merchantName,         // ⭐ AJOUT
+    String? merchantLocation,     // ⭐ AJOUT
+    required String cancellationReason,
+  }) async {
+    try {
+      setLoading(true);
+      
+      final success = await _databaseService.updateCashRequestStatus(
+        requestId,
+        newStatus,
+        qrCode: qrCode,
+        adjustedAmount: adjustedAmount,
+        pickupDate: pickupDate,
+        merchantNotes: merchantNotes,
+        merchantAccount: merchantAccount,      // ⭐ AJOUT
+        merchantName: merchantName,           // ⭐ AJOUT
+        merchantLocation: merchantLocation,   // ⭐ AJOUT
+        cancellationReason: cancellationReason,
+      );
+      
+      if (success) {
+        // Recharger les demandes pour avoir les données à jour
+        await loadCashRequests(
+          merchantAccount: _currentMerchantAccount,
+          userAccount: _currentUserAccount,
+        );
+      }
+      
+      return success;
+    } catch (e) {
+      if (kDebugMode) {
+        print('❌ Erreur mise à jour statut: $e');
+      }
+      setError('Erreur lors de la mise à jour');
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }
 
-  void startWatching({String? userAccount, String? merchantId}) {
+
+  void startWatching({String? userAccount, String? merchantAccount, required String merchantId}) {
     // Sauvegarder les paramètres pour la reconnexion
     _currentUserAccount = userAccount;
-    _currentMerchantId = merchantId;
+    _currentMerchantAccount = merchantAccount;
     
     _subscription?.cancel();
     _isWatching = true;
     _errorMessage = null;
     notifyListeners();
 
-    print('Démarrage du stream cash requests pour user: $userAccount, merchant: $merchantId');
+    print('Démarrage du stream cash requests pour user: $userAccount, merchant: $merchantAccount');
 
     _subscription = _databaseService.watchCashRequests(
       userAccount: userAccount,
-      merchantId: merchantId,
+      merchantAccount: merchantAccount,
     ).listen(
       (requests) {
         print('Reçu ${requests.length} demandes de cash via stream');
@@ -529,11 +227,14 @@ class CashRequestsProvider with ChangeNotifier {
         Future.delayed(Duration(seconds: 5), () {
           if (_isWatching) {
             print('Tentative de reconnexion du stream cash requests...');
-            startWatching(userAccount: _currentUserAccount, merchantId: _currentMerchantId);
+            startWatching(userAccount: _currentUserAccount, merchantAccount: _currentMerchantAccount, merchantId: '');
           }
         });
       },
     );
+
+    // Démarrer le service d'expiration
+    _expirationService.startExpirationWatcher();
   }
 
   void stopWatching() {
@@ -541,14 +242,14 @@ class CashRequestsProvider with ChangeNotifier {
     _subscription = null;
     _isWatching = false;
     _currentUserAccount = null;
-    _currentMerchantId = null;
+    _currentMerchantAccount = null;
     notifyListeners();
   }
 
   void restartWatching() {
-    if (_currentUserAccount != null || _currentMerchantId != null) {
+    if (_currentUserAccount != null || _currentMerchantAccount != null) {
       print('Redémarrage du stream cash requests...');
-      startWatching(userAccount: _currentUserAccount, merchantId: _currentMerchantId);
+      startWatching(userAccount: _currentUserAccount, merchantAccount: _currentMerchantAccount, merchantId: '');
     }
   }
 
@@ -569,40 +270,36 @@ class CashRequestsProvider with ChangeNotifier {
     }
   }
 
-  Future<bool> updateCashRequestStatus(
-    String requestId,
-    String status, {
-    String? qrCode,
-    String? trustedPersonName,
-    String? trustedPersonPhone,
-    double? adjustedAmount,
-    DateTime? pickupDate,
-    String? merchantNotes,
-  }) async {
-    try {
-      final success = await _databaseService.updateCashRequestStatus(
-        requestId,
-        status,
-        qrCode: qrCode,
-        trustedPersonName: trustedPersonName,
-        trustedPersonPhone: trustedPersonPhone,
-        adjustedAmount: adjustedAmount,
-        pickupDate: pickupDate,
-        merchantNotes: merchantNotes,
-      );
-      
-      if (success) {
-        print('Statut mis à jour: $requestId -> $status');
-      }
-      
-      return success;
-    } catch (e) {
-      _errorMessage = 'Erreur mise à jour: ${e.toString()}';
-      print('Erreur updateCashRequestStatus: $e');
-      notifyListeners();
-      return false;
+  Future<bool> loadAllCashRequests() async {
+  try {
+    setLoading(true);
+    
+    if (kDebugMode) {
+      print('🔄 Chargement de TOUTES les demandes cash');
     }
+    
+    final requests = await _databaseService.getAllCashRequests(); // ⭐ NOUVELLE MÉTHODE DB
+    
+    if (requests != null) {
+      _cashRequests = requests;
+      if (kDebugMode) {
+        print('✅ ${requests.length} demandes chargées (toutes)');
+      }
+      notifyListeners();
+      return true;
+    }
+    
+    return false;
+  } catch (e) {
+    if (kDebugMode) {
+      print('❌ Erreur chargement toutes demandes: $e');
+    }
+    setError('Erreur lors du chargement des demandes');
+    return false;
+  } finally {
+    setLoading(false);
   }
+}
 
   Future<bool> completeCashTransaction(String requestId) async {
     try {
@@ -619,6 +316,89 @@ class CashRequestsProvider with ChangeNotifier {
     }
   }
 
+  // Dans votre CashRequestsProvider, ajoutez cette méthode optimisée :
+ Future<bool> completeCashTransactionOptimized(String requestId) async {
+    try {
+      if (kDebugMode) {
+        print('🔒 Appel fonction SQL optimisée pour: $requestId');
+      }
+
+      final user = _authProvider.currentUser;
+      if (user == null) {
+        if (kDebugMode) {
+          print('❌ Utilisateur non connecté');
+        }
+        return false;
+      }
+
+      // ⭐ CORRECTION : Appel RPC avec gestion d'erreur
+      final response = await _supabase.rpc(
+        'process_cash_request_qr_scan',
+        params: {
+          'request_id_param': requestId,
+          'merchant_account_param': user.accountNumber,
+        },
+      ).timeout(
+        Duration(seconds: 10), // Timeout de sécurité
+        onTimeout: () {
+          throw TimeoutException('Timeout lors du traitement SQL');
+        },
+      );
+
+      if (kDebugMode) {
+        print('📡 Réponse SQL reçue: $response');
+      }
+
+      // ⭐ AMÉLIORATION : Vérification de la réponse
+      if (response == null) {
+        if (kDebugMode) {
+          print('❌ Réponse SQL nulle');
+        }
+        return false;
+      }
+
+      final result = response as Map<String, dynamic>;
+      final success = result['success'] as bool? ?? false;
+
+      if (success) {
+        if (kDebugMode) {
+          print('✅ Transaction SQL réussie');
+          print('📊 Détails: $result');
+        }
+        
+        // Rafraîchir les données locales
+        await loadCashRequests(merchantAccount: user.accountNumber);
+        notifyListeners();
+        return true;
+      } else {
+        final error = result['error'] as String? ?? 'Erreur inconnue';
+        if (kDebugMode) {
+          print('❌ Erreur SQL: $error');
+        }
+        _errorMessage = 'Erreur de traitement: $error';
+        notifyListeners();
+        return false;
+      }
+
+    } on TimeoutException catch (e) {
+      if (kDebugMode) {
+        print('⏰ Timeout: $e');
+      }
+      _errorMessage = 'Délai d\'attente dépassé';
+      notifyListeners();
+      return false;
+    } catch (e) {
+      if (kDebugMode) {
+        print('💥 Exception completeCashTransactionOptimized: $e');
+      }
+      _errorMessage = 'Erreur système: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  
+
   void clearError() {
     _errorMessage = null;
     notifyListeners();
@@ -633,168 +413,84 @@ class CashRequestsProvider with ChangeNotifier {
 }
 
 // =====================================================
-// TRANSACTIONS PROVIDER (INCHANGÉ)
+// THIRD PARTY PAYMENT REQUESTS PROVIDER (NOUVEAU)
 // =====================================================
 
-class TransactionsProvider with ChangeNotifier {
+class ThirdPartyPaymentProvider with ChangeNotifier {
   final DatabaseService _databaseService = DatabaseService();
   
-  List<Transaction> _transactions = [];
-  bool _isLoading = false;
-  bool _isWatching = false;
-  String? _errorMessage;
-  StreamSubscription? _subscription;
-  String? _currentAccountNumber;
-
-  List<Transaction> get transactions => _transactions;
-  bool get isLoading => _isLoading;
-  bool get isWatching => _isWatching;
-  String? get errorMessage => _errorMessage;
-
-  Future<void> loadTransactions(String accountNumber) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-      _transactions = await _databaseService.getTransactionsForUser(accountNumber);
-      print('Chargé ${_transactions.length} transactions pour $accountNumber');
-    } catch (e) {
-      _errorMessage = 'Erreur chargement transactions: ${e.toString()}';
-      print('Erreur loadTransactions: $e');
-    }
-
-    _isLoading = false;
-    notifyListeners();
-  }
-
-  void startWatching(String accountNumber) {
-    _currentAccountNumber = accountNumber;
-    
-    _subscription?.cancel();
-    _isWatching = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    print('Démarrage du stream transactions pour: $accountNumber');
-
-    _subscription = _databaseService.watchTransactions(accountNumber).listen(
-      (transactions) {
-        print('Reçu ${transactions.length} transactions via stream');
-        _transactions = transactions;
-        notifyListeners();
-      },
-      onError: (error) {
-        _errorMessage = 'Erreur temps réel: ${error.toString()}';
-        print('Erreur stream transactions: $error');
-        notifyListeners();
-        
-        // Tentative de reconnexion après 5 secondes
-        Future.delayed(Duration(seconds: 5), () {
-          if (_isWatching && _currentAccountNumber != null) {
-            print('Tentative de reconnexion du stream transactions...');
-            startWatching(_currentAccountNumber!);
-          }
-        });
-      },
-    );
-  }
-
-  void stopWatching() {
-    _subscription?.cancel();
-    _subscription = null;
-    _isWatching = false;
-    _currentAccountNumber = null;
-    notifyListeners();
-  }
-
-  void restartWatching() {
-    if (_currentAccountNumber != null) {
-      print('Redémarrage du stream transactions...');
-      startWatching(_currentAccountNumber!);
-    }
-  }
-
-  void clearError() {
-    _errorMessage = null;
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    print('Disposition du TransactionsProvider');
-    _subscription?.cancel();
-    super.dispose();
-  }
-}
-
-// =====================================================
-// PAYMENT REQUESTS PROVIDER (INCHANGÉ)
-// =====================================================
-
-class PaymentRequestsProvider with ChangeNotifier {
-  final DatabaseService _databaseService = DatabaseService();
-  
-  List<PaymentRequest> _paymentRequests = [];
+  List<ThirdPartyPaymentRequest> _paymentRequests = [];
   bool _isLoading = false;
   String? _errorMessage;
 
-  List<PaymentRequest> get paymentRequests => _paymentRequests;
+  List<ThirdPartyPaymentRequest> get paymentRequests => _paymentRequests;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
-  Future<void> loadPaymentRequests({
-    String? fromAccount,
-    String? toAccount,
-    String? merchantId,
+  Future<void> loadThirdPartyPaymentRequests({
+    String? userAccount,
+    String? merchantAccount,
+    String? status,
   }) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      _paymentRequests = await _databaseService.getPaymentRequests(
-        fromAccount: fromAccount,
-        toAccount: toAccount,
-        merchantId: merchantId,
+      _paymentRequests = await _databaseService.getThirdPartyPaymentRequests(
+        userAccount: userAccount,
+        merchantAccount: merchantAccount,
+        status: status,
       );
-      print('Chargé ${_paymentRequests.length} demandes de paiement');
+      print('Chargé ${_paymentRequests.length} demandes de paiement tiers');
     } catch (e) {
-      _errorMessage = 'Erreur chargement demandes paiement: ${e.toString()}';
-      print('Erreur loadPaymentRequests: $e');
+      _errorMessage = 'Erreur chargement demandes paiement tiers: ${e.toString()}';
+      print('Erreur loadThirdPartyPaymentRequests: $e');
     }
 
     _isLoading = false;
     notifyListeners();
   }
 
-  Future<bool> addPaymentRequest(PaymentRequest request) async {
+  Future<bool> addThirdPartyPaymentRequest(ThirdPartyPaymentRequest request) async {
     try {
-      final success = await _databaseService.addPaymentRequest(request);
+      final success = await _databaseService.addThirdPartyPaymentRequest(request);
       if (success) {
-        print('Demande de paiement ajoutée: ${request.id}');
-        await loadPaymentRequests(); // Recharger la liste
+        print('Demande de paiement tiers ajoutée: ${request.id}');
+        await loadThirdPartyPaymentRequests(); // Recharger la liste
       }
       return success;
     } catch (e) {
-      _errorMessage = 'Erreur ajout demande paiement: ${e.toString()}';
-      print('Erreur addPaymentRequest: $e');
+      _errorMessage = 'Erreur ajout demande paiement tiers: ${e.toString()}';
+      print('Erreur addThirdPartyPaymentRequest: $e');
       notifyListeners();
       return false;
     }
   }
 
-  Future<bool> approvePaymentRequest(String requestId) async {
+  Future<bool> updateThirdPartyPaymentStatus(
+    String requestId,
+    String status, {
+    String? rejectionReason,
+    String? merchantNotes,
+  }) async {
     try {
-      final success = await _databaseService.approvePaymentRequest(requestId);
+      final success = await _databaseService.updateThirdPartyPaymentStatus(
+        requestId,
+        status,
+        rejectionReason: rejectionReason,
+        merchantNotes: merchantNotes,
+      );
+      
       if (success) {
-        print('Demande de paiement approuvée: $requestId');
-        await loadPaymentRequests(); // Recharger la liste
+        print('Statut paiement tiers mis à jour: $requestId -> $status');
+        await loadThirdPartyPaymentRequests(); // Recharger la liste
       }
+      
       return success;
     } catch (e) {
-      _errorMessage = 'Erreur approbation paiement: ${e.toString()}';
-      print('Erreur approvePaymentRequest: $e');
+      _errorMessage = 'Erreur mise à jour paiement tiers: ${e.toString()}';
+      print('Erreur updateThirdPartyPaymentStatus: $e');
       notifyListeners();
       return false;
     }
@@ -807,48 +503,88 @@ class PaymentRequestsProvider with ChangeNotifier {
 }
 
 // =====================================================
-// CONTACTS PROVIDER (INCHANGÉ)
+// BANK TRANSFER REQUESTS PROVIDER (NOUVEAU)
 // =====================================================
 
-class ContactsProvider with ChangeNotifier {
+class BankTransferProvider with ChangeNotifier {
   final DatabaseService _databaseService = DatabaseService();
   
-  List<Contact> _contacts = [];
+  List<BankTransferRequest> _transferRequests = [];
   bool _isLoading = false;
   String? _errorMessage;
 
-  List<Contact> get contacts => _contacts;
+  List<BankTransferRequest> get transferRequests => _transferRequests;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
-  Future<void> loadContacts(String userAccount) async {
+  Future<void> loadBankTransferRequests({
+    String? userAccount,
+    String? merchantAccount,
+    String? status,
+  }) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      _contacts = await _databaseService.getContacts(userAccount);
-      print('Chargé ${_contacts.length} contacts');
+      _transferRequests = await _databaseService.getBankTransferRequests(
+        userAccount: userAccount,
+        merchantAccount: merchantAccount,
+        status: status,
+      );
+      print('Chargé ${_transferRequests.length} demandes de virement bancaire');
     } catch (e) {
-      _errorMessage = 'Erreur chargement contacts: ${e.toString()}';
-      print('Erreur loadContacts: $e');
+      _errorMessage = 'Erreur chargement demandes virement: ${e.toString()}';
+      print('Erreur loadBankTransferRequests: $e');
     }
 
     _isLoading = false;
     notifyListeners();
   }
 
-  Future<bool> addContact(Contact contact) async {
+  Future<bool> addBankTransferRequest(BankTransferRequest request) async {
     try {
-      final success = await _databaseService.addContact(contact);
+      final success = await _databaseService.addBankTransferRequest(request);
       if (success) {
-        print('Contact ajouté: ${contact.name}');
-        await loadContacts(contact.userAccount); // Recharger la liste
+        print('Demande de virement bancaire ajoutée: ${request.id}');
+        await loadBankTransferRequests(); // Recharger la liste
       }
       return success;
     } catch (e) {
-      _errorMessage = 'Erreur ajout contact: ${e.toString()}';
-      print('Erreur addContact: $e');
+      _errorMessage = 'Erreur ajout demande virement: ${e.toString()}';
+      print('Erreur addBankTransferRequest: $e');
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> updateBankTransferStatus(
+    String requestId,
+    String status, {
+    String? bankReference,
+    String? bankReceiptUrl,
+    String? rejectionReason,
+    String? merchantNotes,
+  }) async {
+    try {
+      final success = await _databaseService.updateBankTransferStatus(
+        requestId,
+        status,
+        bankReference: bankReference,
+        bankReceiptUrl: bankReceiptUrl,
+        rejectionReason: rejectionReason,
+        merchantNotes: merchantNotes,
+      );
+      
+      if (success) {
+        print('Statut virement bancaire mis à jour: $requestId -> $status');
+        await loadBankTransferRequests(); // Recharger la liste
+      }
+      
+      return success;
+    } catch (e) {
+      _errorMessage = 'Erreur mise à jour virement: ${e.toString()}';
+      print('Erreur updateBankTransferStatus: $e');
       notifyListeners();
       return false;
     }
@@ -861,7 +597,66 @@ class ContactsProvider with ChangeNotifier {
 }
 
 // =====================================================
-// NOTIFICATIONS PROVIDER (INCHANGÉ)
+// TRUSTED CONTACTS PROVIDER (NOUVEAU)
+// =====================================================
+
+class TrustedContactsProvider with ChangeNotifier {
+  final DatabaseService _databaseService = DatabaseService();
+  
+  List<TrustedContact> _contacts = [];
+  bool _isLoading = false;
+  String? _errorMessage;
+
+  List<TrustedContact> get contacts => _contacts;
+  bool get isLoading => _isLoading;
+  String? get errorMessage => _errorMessage;
+
+  Future<void> loadTrustedContacts(String userAccount) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      _contacts = await _databaseService.getTrustedContacts(userAccount);
+      print('Chargé ${_contacts.length} contacts de confiance');
+    } catch (e) {
+      _errorMessage = 'Erreur chargement contacts: ${e.toString()}';
+      print('Erreur loadTrustedContacts: $e');
+    }
+
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  Future<bool> addTrustedContact(TrustedContact contact) async {
+    try {
+      final success = await _databaseService.addTrustedContact(contact);
+      if (success) {
+        print('Contact de confiance ajouté: ${contact.contactName}');
+        await loadTrustedContacts(contact.userAccount); // Recharger la liste
+      }
+      return success;
+    } catch (e) {
+      _errorMessage = 'Erreur ajout contact: ${e.toString()}';
+      print('Erreur addTrustedContact: $e');
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void clearError() {
+    _errorMessage = null;
+    notifyListeners();
+  }
+}
+
+// =====================================================
+// TRANSACTIONS PROVIDER (MIS À JOUR)
+// =====================================================
+
+
+// =====================================================
+// NOTIFICATIONS PROVIDER (MIS À JOUR)
 // =====================================================
 
 class NotificationsProvider with ChangeNotifier {
@@ -883,7 +678,7 @@ class NotificationsProvider with ChangeNotifier {
 
     try {
       _notifications = await _databaseService.getNotifications(userAccount);
-      print('Chargé ${_notifications.length} notifications (${unreadCount} non lues)');
+      print('Chargé ${_notifications.length} notifications ($unreadCount non lues)');
     } catch (e) {
       _errorMessage = 'Erreur chargement notifications: ${e.toString()}';
       print('Erreur loadNotifications: $e');
@@ -932,7 +727,7 @@ class NotificationsProvider with ChangeNotifier {
 }
 
 // =====================================================
-// MERCHANT STATS PROVIDER (INCHANGÉ)
+// MERCHANT STATS PROVIDER (MIS À JOUR)
 // =====================================================
 
 class MerchantStatsProvider with ChangeNotifier {
@@ -997,7 +792,7 @@ class MerchantStatsProvider with ChangeNotifier {
 }
 
 // =====================================================
-// PROVIDER MANAGER (INCHANGÉ)
+// PROVIDER MANAGER (MIS À JOUR)
 // =====================================================
 
 class ProviderManager {
@@ -1005,7 +800,7 @@ class ProviderManager {
   factory ProviderManager() => _instance;
   ProviderManager._internal();
 
-  bool _isConnected = true;
+  final bool _isConnected = true;
   Timer? _healthCheckTimer;
 
   bool get isConnected => _isConnected;

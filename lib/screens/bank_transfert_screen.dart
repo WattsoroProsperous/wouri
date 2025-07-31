@@ -1,5 +1,7 @@
 
 import 'package:cash_management_app/models/data_model.dart';
+import 'package:cash_management_app/providers/auth_provider.dart';
+import 'package:cash_management_app/utils/app_constants.dart';
 import 'package:cash_management_app/utils/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -19,7 +21,9 @@ class _BankTransferScreenState extends State<BankTransferScreen> {
 final _formKey = GlobalKey<FormState>();
 final _accountController = TextEditingController();
 final _amountController = TextEditingController();
+final _accountHolderController = TextEditingController();
 final Uuid _uuid = const Uuid();
+final _bankNameController = TextEditingController();
 String _selectedBank = '';
 bool _isLoading = false;
 final List<Map<String, dynamic>> _banks = [
@@ -35,11 +39,13 @@ super.initState();
 _accountController.text = widget.user.accountNumber;
 }
 @override
-void dispose() {
-_accountController.dispose();
-_amountController.dispose();
-super.dispose();
-}
+  void dispose() {
+    _bankNameController.dispose();
+    _accountController.dispose();
+    _accountHolderController.dispose();
+    _amountController.dispose();
+    super.dispose();
+  }
 @override
 Widget build(BuildContext context) {
 final size = MediaQuery.of(context).size;
@@ -290,7 +296,7 @@ border: OutlineInputBorder(
 borderRadius: BorderRadius.circular(AppTheme.radiusLg),
 ),
 filled: true,
-fillColor: AppColors.surface,
+fillColor: const Color.fromARGB(255, 77, 35, 35),
 ),
 keyboardType: TextInputType.number,
 validator: (value) {
@@ -357,19 +363,22 @@ setState(() {
 try {
   final authProvider = context.read<AuthProvider>();
   final databaseService = authProvider.databaseService;
+  final amount = double.parse(_amountController.text);
 
-  final request = TransferRequest(
-    id: _uuid.v4(),
-    userAccount: widget.user.accountNumber,
-    bankAccountNumber: _accountController.text,
-    bankName: _selectedBank,
-    amount: double.parse(_amountController.text),
-    status: 'pending',
-    createdAt: DateTime.now(),
-    updatedAt: DateTime.now(),
-  );
+ final request = BankTransferRequest(
+  id: _uuid.v4(),
+  userAccount: widget.user.accountNumber,
+  bankName: _bankNameController.text.trim(),
+  bankAccountNumber: _accountController.text.trim(),
+  accountHolderName: _accountHolderController.text.trim(),
+  amount: amount,
+  fees: AppConstants.defaultBankTransferFee,
+  totalAmount: amount + AppConstants.defaultBankTransferFee,
+  createdAt: DateTime.now(),
+  updatedAt: DateTime.now(),
+);
 
-  final success = await databaseService.addTransferRequest(request);
+  final success = await context.read<BankTransferProvider>().addBankTransferRequest(request);
 
   if (success) {
     _showSuccessDialog();

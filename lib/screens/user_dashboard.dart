@@ -1,4 +1,6 @@
 import 'package:cash_management_app/models/data_model.dart';
+import 'package:cash_management_app/providers/auth_provider.dart';
+import 'package:cash_management_app/providers/transaction_providers.dart';
 import 'package:cash_management_app/screens/bank_transfert_screen.dart';
 import 'package:cash_management_app/screens/payement_request_screen.dart';
 import 'package:cash_management_app/screens/profile_screen.dart';
@@ -7,12 +9,11 @@ import 'package:cash_management_app/screens/transaction_history_screen.dart';
 import 'package:cash_management_app/utils/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import '../providers/app_providers.dart';
-import '../main.dart';
+import '../screens/cash_request_screen.dart';
 import '../widgets/animated_button.dart';
 import '../widgets/glass_card.dart';
-import '../screens/cash_request_screen.dart';
-
 
 class UserDashboard extends StatefulWidget {
   final User user;
@@ -54,19 +55,26 @@ class _UserDashboardState extends State<UserDashboard>
   void _initializeProviders() {
     final cashRequestsProvider = context.read<CashRequestsProvider>();
     final transactionsProvider = context.read<TransactionsProvider>();
+    final thirdPartyProvider = context.read<ThirdPartyPaymentProvider>();
+    final bankTransferProvider = context.read<BankTransferProvider>();
     final authProvider = context.read<AuthProvider>();
 
-    // Commencer l'écoute en temps réel
-    cashRequestsProvider.startWatching(userAccount: widget.user.accountNumber);
+    // Commencer l'écoute en temps réel pour les demandes cash (utiliser userAccount au lieu de merchantId)
+    cashRequestsProvider.startWatching(userAccount: widget.user.accountNumber, merchantId: '');
     transactionsProvider.startWatching(widget.user.accountNumber);
 
     // Charger les données initiales
     cashRequestsProvider.loadCashRequests(userAccount: widget.user.accountNumber);
     transactionsProvider.loadTransactions(widget.user.accountNumber);
+    
+    // Charger les demandes de paiements tiers et virements bancaires de l'utilisateur
+    thirdPartyProvider.loadThirdPartyPaymentRequests(userAccount: widget.user.accountNumber);
+    bankTransferProvider.loadBankTransferRequests(userAccount: widget.user.accountNumber);
 
     // Écouter les changements d'utilisateur en temps réel
     authProvider.refreshUser();
   }
+  
 
   @override
   void dispose() {
@@ -86,62 +94,100 @@ class _UserDashboardState extends State<UserDashboard>
       backgroundColor: AppColors.background,
       appBar: _buildAppBar(isTablet),
       drawer: _buildDrawer(context),
-      body: SingleChildScrollView(
-        padding: EdgeInsets.all(AppTheme.spacingLg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildWelcomeHeader(isTablet),
-            SizedBox(height: AppTheme.spacingXl),
-            _buildBalanceCard(isTablet),
-            SizedBox(height: AppTheme.spacingXl),
-            _buildQRReadyRequestsCard(isTablet),
-            SizedBox(height: AppTheme.spacingLg),
-            _buildQuickActions(isTablet),
-            SizedBox(height: AppTheme.spacingXl),
-            _buildAccountInfo(isTablet),
-          ],
+      body: RefreshIndicator(
+        onRefresh: _refreshData,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(AppTheme.spacingLg),
+          physics: AlwaysScrollableScrollPhysics(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildWelcomeHeader(isTablet),
+              SizedBox(height: AppTheme.spacingXl),
+              _buildBalanceCard(isTablet),
+              SizedBox(height: AppTheme.spacingXl),
+              _buildQRReadyRequestsCard(isTablet),
+              SizedBox(height: AppTheme.spacingLg),
+              _buildPendingRequestsCard(isTablet), // Nouvelle section pour les demandes en cours
+              SizedBox(height: AppTheme.spacingLg),
+              _buildQuickActions(isTablet),
+              SizedBox(height: AppTheme.spacingXl),
+              _buildAccountInfo(isTablet),
+            ],
+          ),
         ),
       ),
     );
   }
 
+  Future<void> _refreshData() async {
+    final cashRequestsProvider = context.read<CashRequestsProvider>();
+    final transactionsProvider = context.read<TransactionsProvider>();
+    final thirdPartyProvider = context.read<ThirdPartyPaymentProvider>();
+    final bankTransferProvider = context.read<BankTransferProvider>();
+    final authProvider = context.read<AuthProvider>();
+
+    await Future.wait([
+      cashRequestsProvider.loadCashRequests(userAccount: widget.user.accountNumber),
+      transactionsProvider.loadTransactions(widget.user.accountNumber),
+      thirdPartyProvider.loadThirdPartyPaymentRequests(userAccount: widget.user.accountNumber),
+      bankTransferProvider.loadBankTransferRequests(userAccount: widget.user.accountNumber),
+      authProvider.refreshUser(),
+    ]);
+  }
+
   PreferredSizeWidget _buildAppBar(bool isTablet) {
-    return AppBar(
-      leading: Builder(
-        builder: (context) => IconButton(
-          icon: Container(
-            padding: EdgeInsets.all(AppTheme.spacingXs),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              boxShadow: AppTheme.shadowSm,
-            ),
-            child: Icon(Icons.menu_rounded, color: AppColors.textPrimary, size: 20),
+  return AppBar(
+    leading: Builder(
+      builder: (context) => IconButton(
+        icon: Container(
+          padding: EdgeInsets.all(AppTheme.spacingXs),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            boxShadow: AppTheme.shadowSm,
           ),
-          onPressed: () => Scaffold.of(context).openDrawer(),
+          child: Icon(Icons.menu_rounded, color: AppColors.textPrimary, size: 20),
+        ),
+        onPressed: () => Scaffold.of(context).openDrawer(),
+      ),
+    ),
+    title: ShaderMask(
+      shaderCallback: (bounds) => LinearGradient(
+        colors: [AppColors.primary, AppColors.secondary],
+      ).createShader(bounds),
+      child: Text(
+        'Cash Management',
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          fontSize: isTablet ? 24 : 20,
+          color: Colors.white,
         ),
       ),
-      title: ShaderMask(
-        shaderCallback: (bounds) => LinearGradient(
-          colors: [AppColors.primary, AppColors.secondary],
-        ).createShader(bounds),
-        child: Text(
-          'Cash Management',
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: isTablet ? 24 : 20,
-            color: Colors.white,
-          ),
-        ),
-      ),
-      actions: [
-        Container(
-          margin: EdgeInsets.only(right: AppTheme.spacingMd),
-          child: Consumer<CashRequestsProvider>(
-            builder: (context, provider, child) {
-              final readyRequests = provider.getReadyRequestsForUser(widget.user.accountNumber);
-              final hasNotifications = readyRequests.isNotEmpty;
+    ),
+    actions: [
+      Container(
+        margin: EdgeInsets.only(right: AppTheme.spacingMd),
+        // ⭐ REMPLACER CE Consumer3 PROBLÉMATIQUE :
+        child: Builder(
+          builder: (context) {
+            // Vérifier la disponibilité des providers
+            try {
+              final cashProvider = context.watch<CashRequestsProvider>();
+              final thirdPartyProvider = context.watch<ThirdPartyPaymentProvider>();
+              final bankTransferProvider = context.watch<BankTransferProvider>();
+              
+              final readyRequests = cashProvider.getReadyRequestsForUser(widget.user.accountNumber);
+              final pendingThirdParty = thirdPartyProvider.paymentRequests
+                  .where((req) => req.userAccount == widget.user.accountNumber && 
+                                 ['pending', 'assigned', 'processing'].contains(req.status))
+                  .length;
+              final pendingBankTransfer = bankTransferProvider.transferRequests
+                  .where((req) => req.userAccount == widget.user.accountNumber && 
+                                 ['pending', 'assigned', 'processing'].contains(req.status))
+                  .length;
+              
+              final totalNotifications = readyRequests.length + pendingThirdParty + pendingBankTransfer;
               
               return IconButton(
                 icon: Stack(
@@ -159,16 +205,28 @@ class _UserDashboardState extends State<UserDashboard>
                       ),
                       child: Icon(Icons.notifications_rounded, color: AppColors.primary, size: 20),
                     ),
-                    if (hasNotifications)
+                    if (totalNotifications > 0)
                       Positioned(
                         right: 0,
                         top: 0,
                         child: Container(
-                          width: 12,
-                          height: 12,
+                          padding: EdgeInsets.all(2),
                           decoration: BoxDecoration(
                             color: AppColors.accent,
                             shape: BoxShape.circle,
+                          ),
+                          constraints: BoxConstraints(
+                            minWidth: 16,
+                            minHeight: 16,
+                          ),
+                          child: Text(
+                            '$totalNotifications',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
                         ),
                       ),
@@ -176,12 +234,39 @@ class _UserDashboardState extends State<UserDashboard>
                 ),
                 onPressed: () => _showNotifications(),
               );
-            },
-          ),
+            } catch (e) {
+              // ⭐ SI LES PROVIDERS NE SONT PAS DISPONIBLES, AFFICHER UNE VERSION SIMPLIFIÉE
+              print('Erreur providers dans AppBar: $e');
+              return IconButton(
+                icon: Container(
+                  padding: EdgeInsets.all(AppTheme.spacingXs),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        AppColors.primary.withOpacity(0.1),
+                        AppColors.secondary.withOpacity(0.1),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  ),
+                  child: Icon(Icons.notifications_outlined, color: AppColors.primary, size: 20),
+                ),
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Services en cours de chargement...'),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                },
+              );
+            }
+          },
         ),
-      ],
-    );
-  }
+      ),
+    ],
+  );
+}
 
   Widget _buildWelcomeHeader(bool isTablet) {
     return Consumer<AuthProvider>(
@@ -383,6 +468,148 @@ class _UserDashboardState extends State<UserDashboard>
     );
   }
 
+  // Nouvelle section pour afficher les demandes en cours
+  Widget _buildPendingRequestsCard(bool isTablet) {
+  // ⭐ REMPLACER Consumer2 par cette version sécurisée :
+  return Builder(
+    builder: (context) {
+      try {
+        final thirdPartyProvider = context.watch<ThirdPartyPaymentProvider>();
+        final bankTransferProvider = context.watch<BankTransferProvider>();
+        
+        final pendingThirdParty = thirdPartyProvider.paymentRequests
+            .where((req) => req.userAccount == widget.user.accountNumber && 
+                           ['pending', 'assigned', 'processing'].contains(req.status))
+            .toList();
+        
+        final pendingBankTransfer = bankTransferProvider.transferRequests
+            .where((req) => req.userAccount == widget.user.accountNumber && 
+                           ['pending', 'assigned', 'processing'].contains(req.status))
+            .toList();
+        
+        final totalPending = pendingThirdParty.length + pendingBankTransfer.length;
+        
+        if (totalPending == 0) {
+          return SizedBox.shrink();
+        }
+        
+        return GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: EdgeInsets.all(AppTheme.spacingSm),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [AppColors.warning.withOpacity(0.2), AppColors.warning.withOpacity(0.1)],
+                      ),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    ),
+                    child: Icon(Icons.pending_actions_rounded, color: AppColors.warning, size: isTablet ? 28 : 24),
+                  ),
+                  SizedBox(width: AppTheme.spacingSm),
+                  Expanded(
+                    child: Text(
+                      'Demandes en cours',
+                      style: TextStyle(
+                        fontSize: isTablet ? 20 : 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingXs, vertical: AppTheme.spacing2xs),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning,
+                      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+                    ),
+                    child: Text(
+                      '$totalPending',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: AppTheme.spacingMd),
+              Text(
+                'Vous avez des demandes en cours de traitement.',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              SizedBox(height: AppTheme.spacingLg),
+              
+              // Afficher quelques demandes en cours
+              ...pendingThirdParty.take(2).map((request) => _buildPendingThirdPartyTile(request)),
+              ...pendingBankTransfer.take(2).map((request) => _buildPendingBankTransferTile(request)),
+              
+              if (totalPending > 4) ...[
+                SizedBox(height: AppTheme.spacingSm),
+                Text(
+                  '+${totalPending - 4} autres demandes en cours',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ],
+              
+              SizedBox(height: AppTheme.spacingMd),
+              AnimatedButton(
+                text: 'Voir l\'historique complet',
+                icon: Icons.history_rounded,
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => TransactionHistoryScreen(user: widget.user),
+                  ),
+                ),
+                backgroundColor: AppColors.warning,
+                width: double.infinity,
+              ),
+            ],
+          ),
+        );
+      } catch (e) {
+        // ⭐ SI LES PROVIDERS NE SONT PAS DISPONIBLES
+        print('Erreur providers dans _buildPendingRequestsCard: $e');
+        return Container(
+          padding: EdgeInsets.all(AppTheme.spacingLg),
+          decoration: BoxDecoration(
+            color: Colors.orange[50],
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            border: Border.all(color: Colors.orange[200]!),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.hourglass_empty, color: Colors.orange[600]),
+              SizedBox(width: AppTheme.spacingSm),
+              Expanded(
+                child: Text(
+                  'Services de paiement en cours de chargement...',
+                  style: TextStyle(
+                    color: Colors.orange[700],
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    },
+  );
+}
+
   Widget _buildReadyRequestTile(CashRequest request) {
     final isWithdrawal = request.type == 'withdrawal';
     
@@ -445,7 +672,7 @@ class _UserDashboardState extends State<UserDashboard>
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (context) => QRCodeDisplayScreen(
+                builder: (context) => QRDisplayScreen(
                   request: request,
                   user: widget.user,
                 ),
@@ -453,6 +680,130 @@ class _UserDashboardState extends State<UserDashboard>
             ),
             backgroundColor: AppColors.success,
             height: 32,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPendingThirdPartyTile(ThirdPartyPaymentRequest request) {
+    return Container(
+      margin: EdgeInsets.only(bottom: AppTheme.spacingSm),
+      padding: EdgeInsets.all(AppTheme.spacingMd),
+      decoration: BoxDecoration(
+        color: AppColors.amber.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: Border.all(color: AppColors.amber.withOpacity(0.2)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: EdgeInsets.all(AppTheme.spacingXs),
+            decoration: BoxDecoration(
+              color: AppColors.amber.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+            ),
+            child: Icon(Icons.payment_rounded, color: AppColors.amber, size: 16),
+          ),
+          SizedBox(width: AppTheme.spacingSm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Paiement à ${request.beneficiaryName}',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  '${request.amount.toStringAsFixed(0)} FCFA - ${_getStatusText(request.status)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingXs, vertical: AppTheme.spacing2xs),
+            decoration: BoxDecoration(
+              color: _getStatusColor(request.status),
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+            ),
+            child: Text(
+              _getStatusText(request.status),
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPendingBankTransferTile(BankTransferRequest request) {
+    return Container(
+      margin: EdgeInsets.only(bottom: AppTheme.spacingSm),
+      padding: EdgeInsets.all(AppTheme.spacingMd),
+      decoration: BoxDecoration(
+        color: AppColors.sky.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: Border.all(color: AppColors.sky.withOpacity(0.2)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: EdgeInsets.all(AppTheme.spacingXs),
+            decoration: BoxDecoration(
+              color: AppColors.sky.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+            ),
+            child: Icon(Icons.account_balance_rounded, color: AppColors.sky, size: 16),
+          ),
+          SizedBox(width: AppTheme.spacingSm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Virement vers ${request.bankName}',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  '${request.totalAmount.toStringAsFixed(0)} FCFA - ${_getStatusText(request.status)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingXs, vertical: AppTheme.spacing2xs),
+            decoration: BoxDecoration(
+              color: _getStatusColor(request.status),
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+            ),
+            child: Text(
+              _getStatusText(request.status),
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
           ),
         ],
       ),
@@ -632,6 +983,60 @@ class _UserDashboardState extends State<UserDashboard>
                         ),
                       ],
                     ),
+                    if (currentUser.bankName != null) ...[
+                      SizedBox(height: AppTheme.spacingXs),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Banque:',
+                            style: TextStyle(
+                              fontSize: isTablet ? 14 : 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            currentUser.bankName!,
+                            style: TextStyle(
+                              fontSize: isTablet ? 14 : 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    SizedBox(height: AppTheme.spacingXs),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Profil:',
+                          style: TextStyle(
+                            fontSize: isTablet ? 14 : 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            Icon(
+                              currentUser.profileCompleted ? Icons.check_circle : Icons.warning,
+                              color: currentUser.profileCompleted ? AppColors.success : AppColors.warning,
+                              size: 16,
+                            ),
+                            SizedBox(width: AppTheme.spacing2xs),
+                            Text(
+                              currentUser.profileCompleted ? 'Complété' : 'À compléter',
+                              style: TextStyle(
+                                fontSize: isTablet ? 14 : 12,
+                                fontWeight: FontWeight.w600,
+                                color: currentUser.profileCompleted ? AppColors.success : AppColors.warning,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -738,7 +1143,7 @@ class _UserDashboardState extends State<UserDashboard>
                           Navigator.pop(context);
                           Navigator.push(
                             context,
-                            MaterialPageRoute(builder: (context) => PaymentRequestScreen(user: widget.user)),
+                            MaterialPageRoute(builder: (context) => ThirdPartyPaymentScreen(user: widget.user)),
                           );
                         },
                         AppColors.amber,
@@ -871,8 +1276,6 @@ class _UserDashboardState extends State<UserDashboard>
   }
 
   void _showNotifications() {
-    final readyRequests = context.read<CashRequestsProvider>().getReadyRequestsForUser(widget.user.accountNumber);
-    
     showDialog(
       context: context,
       builder: (context) => Dialog(
@@ -881,6 +1284,9 @@ class _UserDashboardState extends State<UserDashboard>
         ),
         child: Container(
           padding: EdgeInsets.all(AppTheme.spacingXl),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.7,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -899,38 +1305,161 @@ class _UserDashboardState extends State<UserDashboard>
                 ],
               ),
               SizedBox(height: AppTheme.spacingMd),
-              if (readyRequests.isNotEmpty) ...[
-                Container(
-                  padding: EdgeInsets.all(AppTheme.spacingMd),
-                  decoration: BoxDecoration(
-                    color: AppColors.success.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    border: Border.all(color: AppColors.success.withOpacity(0.3)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.qr_code_rounded, color: AppColors.success, size: 24),
-                      SizedBox(width: AppTheme.spacingSm),
-                      Expanded(
-                        child: Text(
-                          'Vous avez ${readyRequests.length} QR code(s) prêt(s). Présentez-les au merchant pour finaliser vos transactions.',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontWeight: FontWeight.w500,
-                          ),
+              
+              Flexible(
+                child: Consumer3<CashRequestsProvider, ThirdPartyPaymentProvider, BankTransferProvider>(
+                  builder: (context, cashProvider, thirdPartyProvider, bankTransferProvider, child) {
+                    final readyRequests = cashProvider.getReadyRequestsForUser(widget.user.accountNumber);
+                    final pendingThirdParty = thirdPartyProvider.paymentRequests
+                        .where((req) => req.userAccount == widget.user.accountNumber && 
+                                       ['pending', 'assigned', 'processing'].contains(req.status))
+                        .toList();
+                    final pendingBankTransfer = bankTransferProvider.transferRequests
+                        .where((req) => req.userAccount == widget.user.accountNumber && 
+                                       ['pending', 'assigned', 'processing'].contains(req.status))
+                        .toList();
+                    
+                    final hasNotifications = readyRequests.isNotEmpty || 
+                                            pendingThirdParty.isNotEmpty || 
+                                            pendingBankTransfer.isNotEmpty;
+                    
+                    if (!hasNotifications) {
+                      return Text(
+                        'Aucune nouvelle notification',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
                         ),
+                      );
+                    }
+                    
+                    return SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          // QR Codes prêts
+                          if (readyRequests.isNotEmpty) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: EdgeInsets.all(AppTheme.spacingMd),
+                              decoration: BoxDecoration(
+                                color: AppColors.success.withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                                border: Border.all(color: AppColors.success.withOpacity(0.3)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(Icons.qr_code_rounded, color: AppColors.success, size: 20),
+                                      SizedBox(width: AppTheme.spacingSm),
+                                      Text(
+                                        'QR Codes Prêts (${readyRequests.length})',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.success,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  SizedBox(height: AppTheme.spacingXs),
+                                  Text(
+                                    'Vous avez des QR codes prêts pour finaliser vos transactions.',
+                                    style: TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SizedBox(height: AppTheme.spacingSm),
+                          ],
+                          
+                          // Paiements tiers en cours
+                          if (pendingThirdParty.isNotEmpty) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: EdgeInsets.all(AppTheme.spacingMd),
+                              decoration: BoxDecoration(
+                                color: AppColors.amber.withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                                border: Border.all(color: AppColors.amber.withOpacity(0.3)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(Icons.payment_rounded, color: AppColors.amber, size: 20),
+                                      SizedBox(width: AppTheme.spacingSm),
+                                      Text(
+                                        'Paiements Tiers (${pendingThirdParty.length})',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.amber,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  SizedBox(height: AppTheme.spacingXs),
+                                  Text(
+                                    'Vos demandes de paiements tiers sont en cours de traitement.',
+                                    style: TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SizedBox(height: AppTheme.spacingSm),
+                          ],
+                          
+                          // Virements bancaires en cours
+                          if (pendingBankTransfer.isNotEmpty) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: EdgeInsets.all(AppTheme.spacingMd),
+                              decoration: BoxDecoration(
+                                color: AppColors.sky.withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                                border: Border.all(color: AppColors.sky.withOpacity(0.3)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(Icons.account_balance_rounded, color: AppColors.sky, size: 20),
+                                      SizedBox(width: AppTheme.spacingSm),
+                                      Text(
+                                        'Virements Bancaires (${pendingBankTransfer.length})',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.sky,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  SizedBox(height: AppTheme.spacingXs),
+                                  Text(
+                                    'Vos demandes de virements bancaires sont en cours de traitement.',
+                                    style: TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              ] else ...[
-                Text(
-                  'Aucune nouvelle notification',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
+              ),
+              
               SizedBox(height: AppTheme.spacingLg),
               AnimatedButton(
                 text: 'Fermer',
@@ -943,5 +1472,43 @@ class _UserDashboardState extends State<UserDashboard>
         ),
       ),
     );
+  }
+
+  // Méthodes utilitaires pour les statuts
+  Color _getStatusColor(String status) {
+    switch (status) {
+      case 'pending':
+        return AppColors.warning;
+      case 'assigned':
+        return AppColors.info;
+      case 'processing':
+        return AppColors.primary;
+      case 'completed':
+        return AppColors.success;
+      case 'rejected':
+      case 'cancelled':
+        return AppColors.error;
+      default:
+        return AppColors.textSecondary;
+    }
+  }
+
+  String _getStatusText(String status) {
+    switch (status) {
+      case 'pending':
+        return 'En attente';
+      case 'assigned':
+        return 'Assigné';
+      case 'processing':
+        return 'En traitement';
+      case 'completed':
+        return 'Terminé';
+      case 'rejected':
+        return 'Rejeté';
+      case 'cancelled':
+        return 'Annulé';
+      default:
+        return status;
+    }
   }
 }

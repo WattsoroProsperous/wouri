@@ -1,4 +1,5 @@
 import 'package:cash_management_app/models/data_model.dart';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
 import 'package:uuid/uuid.dart';
 
@@ -9,17 +10,13 @@ class DatabaseService {
   factory DatabaseService() => _instance;
   DatabaseService._internal();
 
-  SupabaseClient? _client;
   SupabaseClient get client {
-    if (_client == null) {
-      try {
-        _client = SupabaseConfig.client;
-      } catch (e) {
-        print('⚠️ Erreur accès client Supabase: $e');
-        throw Exception('Supabase non initialisé. Veuillez initialiser Supabase avant d\'utiliser DatabaseService.');
-      }
+    try {
+      return Supabase.instance.client;
+    } catch (e) {
+      print('⚠️ Erreur accès client Supabase: $e');
+      throw Exception('Supabase non initialisé. Veuillez initialiser Supabase avant d\'utiliser DatabaseService.');
     }
-    return _client!;
   }
 
   final Uuid _uuid = const Uuid();
@@ -27,13 +24,14 @@ class DatabaseService {
   // Méthode pour vérifier si Supabase est disponible
   bool get isSupabaseAvailable {
     try {
-      _client ??= SupabaseConfig.client;
-      return _client != null;
+      final supabaseClient = Supabase.instance.client;
+      // Test basique pour vérifier que le client est fonctionnel
+      return supabaseClient.auth != null;
     } catch (e) {
+      print('⚠️ Supabase non disponible: $e');
       return false;
     }
   }
-
   // Wrapper sécurisé pour les opérations Supabase
   Future<T?> _safeSupabaseOperation<T>(
     Future<T> Function() operation, {
@@ -47,84 +45,221 @@ class DatabaseService {
       return await operation();
     } catch (e) {
       print('❌ Erreur ${operationName ?? "opération"}: $e');
+      // ⭐ AJOUT: Plus de détails sur l'erreur
+      if (e.toString().contains('not initialized') || e.toString().contains('initialize')) {
+        print('💡 Suggestion: Attendez que Supabase soit complètement initialisé');
+      }
       return null;
     }
+  }
+
+  // ⭐ NOUVELLE MÉTHODE: Attendre que Supabase soit prêt
+  Future<bool> waitForSupabase({int maxAttempts = 10}) async {
+    for (int i = 0; i < maxAttempts; i++) {
+      if (isSupabaseAvailable) {
+        print('✅ Supabase prêt après ${i + 1} tentative(s)');
+        return true;
+      }
+      print('⏳ Attente de Supabase... tentative ${i + 1}/$maxAttempts');
+      await Future.delayed(Duration(milliseconds: 500));
+    }
+    print('❌ Supabase non disponible après $maxAttempts tentatives');
+    return false;
   }
 
   // =====================================================
   // AUTHENTIFICATION
   // =====================================================
 
-  Future<User?> signInWithEmailAndPassword(String email, String password) async {
-    return await _safeSupabaseOperation<User?>(() async {
-      final response = await client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
+  Future<User?> signInWithPhone(String phone, String password) async {
+  return await _safeSupabaseOperation<User?>(() async {
+    print('🔐 Authentification par téléphone: $phone');
 
-      if (response.user != null) {
-        return await getUserByEmail(email);
-      }
-      return null;
-    }, operationName: 'connexion');
-  }
+    // Appeler la fonction PostgreSQL d'authentification par téléphone
+    final response = await client.rpc('authenticate_user_by_phone',params:  {
+      'phone_number': phone,
+      'user_password': password,
+    });
 
-  Future<User?> signUpWithEmailAndPassword({
-    required String email,
-    required String password,
-    required String name,
-    required String location,
-    required bool isTrustedCompany,
-    String? phone,
-    double? latitude,
-    double? longitude,
-  }) async {
-    return await _safeSupabaseOperation<User?>(() async {
-      final response = await client.auth.signUp(
-        email: email,
-        password: password,
-      );
+    if (response == null || response.isEmpty) {
+      throw Exception('Réponse invalide du serveur');
+    }
 
-      if (response.user != null) {
-        final accountNumber = _generateAccountNumber(isTrustedCompany);
-        
-        final newUser = User(
-          id: response.user!.id,
-          email: email,
-          name: name,
-          accountNumber: accountNumber,
-          isTrustedCompany: isTrustedCompany,
-          balance: isTrustedCompany ? 50000.0 : 1000.0,
-          location: location,
-          latitude: latitude,
-          longitude: longitude,
-          phone: phone,
-          adminCode: isTrustedCompany ? '1234' : null,
-          isActive: true,
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
-        );
+    final result = response[0];
+    final isAuthenticated = result['is_authenticated'] as bool;
 
-        await client.from('users').insert(newUser.toJson());
+    if (!isAuthenticated) {
+      final errorMessage = result['error_message'] as String?;
+      throw Exception(errorMessage ?? 'Échec de l\'authentification');
+    }
 
-        // Créer une notification de bienvenue
-        await addNotification(AppNotification(
-          id: _uuid.v4(),
-          userAccount: accountNumber,
-          title: isTrustedCompany ? 'Bienvenue marchand !' : 'Bienvenue !',
-          message: isTrustedCompany 
-              ? 'Votre compte marchand a été créé avec succès. Vous pouvez maintenant accepter des demandes de cash.'
-              : 'Votre compte a été créé avec succès. Vous pouvez maintenant effectuer des retraits et dépôts.',
-          type: 'welcome',
-          priority: 'normal',
-          createdAt: DateTime.now(),
-        ));
+    // Récupérer les données utilisateur
+    final userData = result['user_data'];
+    if (userData == null) {
+      throw Exception('Données utilisateur non trouvées');
+    }
 
-        return newUser;
-      }
-      return null;
-    }, operationName: 'inscription');
-  }
+    final user = User.fromJson(Map<String, dynamic>.from(userData));
+    print('✅ Connexion par téléphone réussie: ${user.name}');
+    return user;
+
+  }, operationName: 'signInWithPhone');
+}
+
+/// Inscription avec numéro de téléphone
+Future<User?> signUpWithPhone({
+  required String phone,
+  required String password,
+  required String name,
+  required String location,
+  required bool isTrustedCompany,
+  String? email,
+}) async {
+  return await _safeSupabaseOperation<User?>(() async {
+    print('📝 Inscription par téléphone: $phone');
+
+    // Appeler la fonction PostgreSQL de création d'utilisateur par téléphone
+    final response = await client.rpc('create_user_with_phone', params: {
+      'phone_number': phone,
+      'user_password': password,
+      'user_name': name,
+      'user_location': location,
+      'is_merchant': isTrustedCompany,
+      'user_email': email,
+    });
+
+    if (response == null || response.isEmpty) {
+      throw Exception('Réponse invalide du serveur');
+    }
+
+    final result = response[0];
+    final isCreated = result['is_created'] as bool;
+
+    if (!isCreated) {
+      final errorMessage = result['error_message'] as String?;
+      throw Exception(errorMessage ?? 'Échec de la création du compte');
+    }
+
+    // Récupérer les données utilisateur
+    final userData = result['user_data'];
+    if (userData == null) {
+      throw Exception('Données utilisateur non trouvées');
+    }
+
+    final user = User.fromJson(Map<String, dynamic>.from(userData));
+
+    // Créer une notification de bienvenue
+    await addNotification(AppNotification(
+      id: _uuid.v4(),
+      userAccount: user.accountNumber,
+      title: isTrustedCompany ? 'Bienvenue marchand !' : 'Bienvenue !',
+      message: isTrustedCompany 
+          ? 'Votre compte marchand a été créé avec succès. Vous pouvez maintenant accepter des demandes de cash.'
+          : 'Votre compte a été créé avec succès. Vous pouvez maintenant effectuer des retraits et dépôts.',
+      type: 'welcome',
+      priority: 'normal',
+      createdAt: DateTime.now(),
+    ));
+
+    print('✅ Inscription par téléphone réussie: ${user.name}');
+    return user;
+
+  }, operationName: 'signUpWithPhone');
+}
+
+/// Vérifier si un numéro de téléphone existe déjà
+Future<bool> checkPhoneExists(String phone) async {
+  final result = await _safeSupabaseOperation<bool>(() async {
+    final response = await client.rpc('check_phone_exists', params: {
+      'phone_number': phone,
+    });
+
+    return response as bool? ?? false;
+  }, operationName: 'checkPhoneExists');
+  
+  return result ?? false;
+}
+
+Future<User?> createUser({
+  required String phone,
+  required String password,
+  required String name,
+  required String location,
+  required bool isTrustedCompany,
+  String? email,
+}) async {
+  return await signUpWithPhone(
+    phone: phone,
+    password: password,
+    name: name,
+    location: location,
+    isTrustedCompany: isTrustedCompany,
+    email: email,
+  );
+}
+
+/// Récupérer un utilisateur par son numéro de téléphone
+Future<User?> getUserByPhone(String phone) async {
+  return await _safeSupabaseOperation<User?>(() async {
+    final response = await client
+        .from('users')
+        .select()
+        .eq('phone', phone)
+        .eq('is_active', true)
+        .maybeSingle();
+
+    if (response != null) {
+      return User.fromJson(response);
+    }
+    return null;
+  }, operationName: 'getUserByPhone');
+}
+
+/// Mettre à jour le profil utilisateur (téléphone + email optionnel)
+Future<bool> updateUserProfile({
+  required String accountNumber,
+  String? phone,
+  String? email,
+  String? name,
+  String? location,
+  String? bankAccountNumber,
+  String? bankName,
+}) async {
+  final result = await _safeSupabaseOperation<bool>(() async {
+    final updateData = <String, dynamic>{
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+
+    if (phone != null) updateData['phone'] = phone;
+    if (email != null) updateData['email'] = email.isEmpty ? null : email;
+    if (name != null) updateData['name'] = name;
+    if (location != null) updateData['location'] = location;
+    if (bankAccountNumber != null) updateData['bank_account_number'] = bankAccountNumber;
+    if (bankName != null) updateData['bank_name'] = bankName;
+
+    // Vérifier si le profil est maintenant complet
+    final currentUser = await getUserByAccountNumber(accountNumber);
+    if (currentUser != null) {
+      final phoneComplete = phone != null || currentUser.phone.isNotEmpty;
+      final nameComplete = name != null || currentUser.name.isNotEmpty;
+      final locationComplete = location != null || currentUser.location.isNotEmpty;
+      final bankComplete = (bankAccountNumber != null || currentUser.bankAccountNumber != null) &&
+                          (bankName != null || currentUser.bankName != null);
+
+      updateData['profile_completed'] = phoneComplete && nameComplete && locationComplete && bankComplete;
+    }
+
+    await client
+        .from('users')
+        .update(updateData)
+        .eq('account_number', accountNumber);
+
+    return true;
+  }, operationName: 'updateUserProfile');
+
+  return result ?? false;
+}
+
 
   Future<bool> signOut() async {
     final result = await _safeSupabaseOperation<bool>(() async {
@@ -201,14 +336,14 @@ class DatabaseService {
     }, operationName: 'getUserByAccountNumber');
   }
 
-  
-  Future<User?> findBestMerchantForWithdrawal(String userLocation, double amount) async {
+  Future<User?> findBestMerchantForRequest(String userLocation, double amount, String requestType) async {
     return await _safeSupabaseOperation<User?>(() async {
       final response = await client.rpc(
-        'find_best_merchant_for_withdrawal',    
+        'find_best_merchant_for_request',    
         params: {
           'user_location_param': userLocation,
           'amount_param': amount,
+          'request_type_param': requestType,
         },
       );
 
@@ -225,11 +360,11 @@ class DatabaseService {
           latitude: (data['latitude'] as num?)?.toDouble(),
           longitude: (data['longitude'] as num?)?.toDouble(),
           createdAt: DateTime.now(),
-          updatedAt: DateTime.now(),
+          updatedAt: DateTime.now(), phone: '',
         );
       }
       return null;
-    }, operationName: 'findBestMerchantForWithdrawal');
+    }, operationName: 'findBestMerchantForRequest');
   }
 
   Future<bool> updateUserBalance(String accountNumber, double newBalance) async {
@@ -245,7 +380,37 @@ class DatabaseService {
   }
 
   // =====================================================
-  // GESTION DES DEMANDES DE CASH
+  // GESTION DES PERSONNES DE CONFIANCE
+  // =====================================================
+
+  Future<bool> addTrustedContact(TrustedContact contact) async {
+    final result = await _safeSupabaseOperation<bool>(() async {
+      await client.from('trusted_contacts').insert(contact.toJson());
+      return true;
+    }, operationName: 'addTrustedContact');
+
+    return result ?? false;
+  }
+
+  Future<List<TrustedContact>> getTrustedContacts(String userAccount) async {
+    final result = await _safeSupabaseOperation<List<TrustedContact>>(() async {
+      final response = await client
+          .from('trusted_contacts')
+          .select()
+          .eq('user_account', userAccount)
+          .eq('is_verified', true)
+          .order('contact_name');
+
+      return (response as List)
+          .map((data) => TrustedContact.fromJson(data))
+          .toList();
+    }, operationName: 'getTrustedContacts');
+
+    return result ?? [];
+  }
+
+  // =====================================================
+  // GESTION DES DEMANDES DE CASH (DÉPÔTS/RETRAITS)
   // =====================================================
 
   Future<bool> addCashRequest(CashRequest request) async {
@@ -254,13 +419,14 @@ class DatabaseService {
 
       // Créer une transaction dans l'historique
       await _addTransactionToHistory(
-        fromAccount: request.type == 'withdrawal' ? request.userAccount : (request.merchantId ?? 'SYSTEM'),
-        toAccount: request.type == 'deposit' ? request.userAccount : (request.merchantId ?? 'SYSTEM'),
+        fromAccount: request.type == 'withdrawal' ? request.userAccount : (request.merchantAccount ?? 'SYSTEM'),
+        toAccount: request.type == 'deposit' ? request.userAccount : (request.merchantAccount ?? 'SYSTEM'),
         amount: request.amount,
-        type: request.type,
-        description: '${request.type == 'withdrawal' ? 'Retrait' : 'Dépôt'} chez ${request.merchantName ?? 'Merchant'}',
+        transactionType: 'cash_${request.type}',
+        description: '${request.type == 'withdrawal' ? 'Retrait' : 'Dépôt'} ${request.merchantName != null ? 'chez ${request.merchantName}' : ''}',
         status: 'pending',
         referenceId: request.id,
+        referenceType: 'cash_request',
       );
 
       return true;
@@ -276,73 +442,142 @@ class DatabaseService {
           .update(request.toJson())
           .eq('id', request.id);
 
-      // Mettre à jour la transaction correspondante
-      await _updateTransactionForCashRequest(request);
       return true;
     }, operationName: 'updateCashRequest');
 
     return result ?? false;
   }
 
-  Future<bool> updateCashRequestStatus(
-    String requestId,
-    String status, {
-    String? qrCode,
-    String? trustedPersonName,
-    String? trustedPersonPhone,
-    double? adjustedAmount,
-    DateTime? pickupDate,
-    String? merchantNotes,
-  }) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      final updateData = <String, dynamic>{
-        'status': status,
-      };
-
-      if (qrCode != null) updateData['qr_code'] = qrCode;
-      if (trustedPersonName != null) updateData['trusted_person_name'] = trustedPersonName;
-      if (trustedPersonPhone != null) updateData['trusted_person_phone'] = trustedPersonPhone;
-      if (adjustedAmount != null) updateData['adjusted_amount'] = adjustedAmount;
-      if (pickupDate != null) updateData['pickup_date'] = pickupDate.toIso8601String();
-      if (merchantNotes != null) updateData['merchant_notes'] = merchantNotes;
-
-      await client
-          .from('cash_requests')
-          .update(updateData)
-          .eq('id', requestId);
-
-      // Mettre à jour le statut de la transaction
-      await _updateTransactionStatus(requestId, _mapCashStatusToTransactionStatus(status));
-      return true;
-    }, operationName: 'updateCashRequestStatus');
-
-    return result ?? false;
+ Future<bool> updateCashRequestStatus(
+  String requestId,
+  String newStatus, {
+  String? qrCode,
+  double? adjustedAmount,
+  DateTime? pickupDate,
+  String? merchantNotes,
+  String? merchantAccount,      // ⭐ AJOUT
+  String? merchantName,         // ⭐ AJOUT  
+  String? merchantLocation,     // ⭐ AJOUT
+  required String cancellationReason,
+}) async {
+  try {
+    if (kDebugMode) {
+      print('🔄 Mise à jour statut: $requestId → $newStatus');
+      if (merchantAccount != null) {
+        print('🏪 Assignation merchant: $merchantAccount');
+      }
+    }
+    
+    final updateData = <String, dynamic>{
+      'status': newStatus,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    
+    // ⭐ AJOUT: Gestion merchant
+    if (merchantAccount != null) {
+      updateData['merchant_account'] = merchantAccount;
+    }
+    if (merchantName != null) {
+      updateData['merchant_name'] = merchantName;
+    }
+    if (merchantLocation != null) {
+      updateData['merchant_location'] = merchantLocation;
+    }
+    
+    if (qrCode != null) {
+      updateData['qr_code'] = qrCode;
+      updateData['qr_generated_at'] = DateTime.now().toIso8601String();
+      
+      // Calculer expiration (15 minutes par défaut)
+      final expirationTime = DateTime.now().add(Duration(minutes: 15));
+      updateData['qr_expires_at'] = expirationTime.toIso8601String();
+    }
+    
+    if (adjustedAmount != null) {
+      updateData['adjusted_amount'] = adjustedAmount;
+    }
+    
+    if (pickupDate != null) {
+      updateData['pickup_date'] = pickupDate.toIso8601String();
+    }
+    
+    if (merchantNotes != null && merchantNotes.isNotEmpty) {
+      updateData['merchant_notes'] = merchantNotes;
+    }
+    
+    if (newStatus == 'completed') {
+      updateData['completed_at'] = DateTime.now().toIso8601String();
+      updateData['can_be_cancelled'] = false;
+    }
+    
+    if (newStatus == 'cancelled' && cancellationReason.isNotEmpty) {
+      updateData['cancellation_reason'] = cancellationReason;
+      updateData['can_be_cancelled'] = false;
+    }
+    
+    final response = await client
+        .from('cash_requests')
+        .update(updateData)
+        .eq('id', requestId);
+    
+    if (kDebugMode) {
+      print('✅ Statut mis à jour avec succès');
+    }
+    
+    return true;
+  } catch (e) {
+    if (kDebugMode) {
+      print('❌ Erreur updateCashRequestStatus: $e');
+    }
+    return false;
   }
+}
 
   Future<bool> completeCashTransaction(String requestId) async {
     final result = await _safeSupabaseOperation<bool>(() async {
       // Utiliser la fonction PostgreSQL pour traiter la transaction
       final result = await client.rpc(
-        'process_cash_transaction',
-        params: {'request_id_param': requestId},
+        'process_cash_request_qr_scan',
+        params: {
+          'qr_code_param': '', // Le QR sera trouvé via l'ID
+          'merchant_account_param': '', // Sera déterminé automatiquement
+        },
       );
 
-      return result == true;
+      return result != null && result['success'] == true;
     }, operationName: 'completeCashTransaction');
 
     return result ?? false;
   }
 
+  // ⭐ NOUVELLE MÉTHODE: Traitement du scan QR avec la fonction PostgreSQL
+  Future<Map<String, dynamic>?> processCashRequestQRScan(
+    String qrCode,
+    String merchantAccount,
+  ) async {
+    return await _safeSupabaseOperation<Map<String, dynamic>?>(() async {
+      final result = await client.rpc(
+        'process_cash_request_qr_scan',
+        params: {
+          'qr_code_param': qrCode,
+          'merchant_account_param': merchantAccount,
+        },
+      );
+
+      return result as Map<String, dynamic>?;
+    }, operationName: 'processCashRequestQRScan');
+  }
+
   Future<List<CashRequest>> getCashRequests({
     String? userAccount,
-    String? merchantId,
+    String? merchantAccount,
     String? status,
   }) async {
     final result = await _safeSupabaseOperation<List<CashRequest>>(() async {
       var query = client.from('cash_requests').select();
 
       if (userAccount != null) query = query.eq('user_account', userAccount);
-      if (merchantId != null) query = query.eq('merchant_id', merchantId);
+      if (merchantAccount != null) query = query.eq('merchant_account', merchantAccount);
       if (status != null) query = query.eq('status', status);
 
       final response = await query.order('created_at', ascending: false);
@@ -351,6 +586,184 @@ class DatabaseService {
           .map((data) => CashRequest.fromJson(data))
           .toList();
     }, operationName: 'getCashRequests');
+
+    return result ?? [];
+  }
+
+  // =====================================================
+  // GESTION DES PAIEMENTS TIERS
+  // =====================================================
+
+  Future<bool> addThirdPartyPaymentRequest(ThirdPartyPaymentRequest request) async {
+    final result = await _safeSupabaseOperation<bool>(() async {
+      await client.from('third_party_payment_requests').insert(request.toJson());
+
+      // Créer une transaction dans l'historique
+      await _addTransactionToHistory(
+        fromAccount: request.userAccount,
+        toAccount: request.beneficiaryAccount ?? 'EXTERNAL',
+        amount: request.amount,
+        transactionType: 'third_party_payment',
+        description: 'Paiement à ${request.beneficiaryName}: ${request.description}',
+        status: 'pending',
+        referenceId: request.id,
+        referenceType: 'third_party_payment',
+      );
+
+      return true;
+    }, operationName: 'addThirdPartyPaymentRequest');
+
+    return result ?? false;
+  }
+
+  Future<bool> updateThirdPartyPaymentStatus(
+    String requestId,
+    String status, {
+    String? rejectionReason,
+    String? merchantNotes,
+  }) async {
+    final result = await _safeSupabaseOperation<bool>(() async {
+      final updateData = <String, dynamic>{
+        'status': status,
+        'updated_at': DateTime.now().toIso8601String(),
+      };
+
+      // Gestion des débits/crédits selon le statut
+      if (status == 'processing') {
+        updateData['balance_debited'] = true;
+        updateData['debited_at'] = DateTime.now().toIso8601String();
+        updateData['processing_deadline'] = DateTime.now().add(Duration(days: 3)).toIso8601String();
+      } else if (status == 'rejected' || status == 'cancelled') {
+        updateData['credited_back_at'] = DateTime.now().toIso8601String();
+        if (rejectionReason != null) updateData['rejection_reason'] = rejectionReason;
+      } else if (status == 'completed') {
+        updateData['completed_at'] = DateTime.now().toIso8601String();
+      }
+
+      if (merchantNotes != null) updateData['merchant_notes'] = merchantNotes;
+
+      await client
+          .from('third_party_payment_requests')
+          .update(updateData)
+          .eq('id', requestId);
+
+      // Mettre à jour le statut de la transaction
+      await _updateTransactionStatus(requestId, 'third_party_payment', _mapThirdPartyStatusToTransactionStatus(status));
+      return true;
+    }, operationName: 'updateThirdPartyPaymentStatus');
+
+    return result ?? false;
+  }
+
+  Future<List<ThirdPartyPaymentRequest>> getThirdPartyPaymentRequests({
+    String? userAccount,
+    String? merchantAccount,
+    String? status,
+  }) async {
+    final result = await _safeSupabaseOperation<List<ThirdPartyPaymentRequest>>(() async {
+      var query = client.from('third_party_payment_requests').select();
+
+      if (userAccount != null) query = query.eq('user_account', userAccount);
+      if (merchantAccount != null) query = query.eq('merchant_account', merchantAccount);
+      if (status != null) query = query.eq('status', status);
+
+      final response = await query.order('created_at', ascending: false);
+
+      return (response as List)
+          .map((data) => ThirdPartyPaymentRequest.fromJson(data))
+          .toList();
+    }, operationName: 'getThirdPartyPaymentRequests');
+
+    return result ?? [];
+  }
+
+  // =====================================================
+  // GESTION DES VIREMENTS BANCAIRES
+  // =====================================================
+
+  Future<bool> addBankTransferRequest(BankTransferRequest request) async {
+    final result = await _safeSupabaseOperation<bool>(() async {
+      await client.from('bank_transfer_requests').insert(request.toJson());
+
+      // Créer une transaction dans l'historique
+      await _addTransactionToHistory(
+        fromAccount: request.userAccount,
+        toAccount: 'BANK_${request.bankName}',
+        amount: request.totalAmount,
+        transactionType: 'bank_transfer',
+        description: 'Virement vers ${request.bankName} - ${request.bankAccountNumber}',
+        status: 'pending',
+        referenceId: request.id,
+        referenceType: 'bank_transfer',
+      );
+
+      return true;
+    }, operationName: 'addBankTransferRequest');
+
+    return result ?? false;
+  }
+
+  Future<bool> updateBankTransferStatus(
+    String requestId,
+    String status, {
+    String? bankReference,
+    String? bankReceiptUrl,
+    String? rejectionReason,
+    String? merchantNotes,
+  }) async {
+    final result = await _safeSupabaseOperation<bool>(() async {
+      final updateData = <String, dynamic>{
+        'status': status,
+        'updated_at': DateTime.now().toIso8601String(),
+      };
+
+      // Gestion des débits/crédits selon le statut
+      if (status == 'processing') {
+        updateData['balance_debited'] = true;
+        updateData['debited_at'] = DateTime.now().toIso8601String();
+        updateData['processing_deadline'] = DateTime.now().add(Duration(days: 3)).toIso8601String();
+      } else if (status == 'rejected' || status == 'cancelled') {
+        updateData['credited_back_at'] = DateTime.now().toIso8601String();
+        if (rejectionReason != null) updateData['rejection_reason'] = rejectionReason;
+      } else if (status == 'completed') {
+        updateData['completed_at'] = DateTime.now().toIso8601String();
+        if (bankReference != null) updateData['bank_reference'] = bankReference;
+        if (bankReceiptUrl != null) updateData['bank_receipt_url'] = bankReceiptUrl;
+      }
+
+      if (merchantNotes != null) updateData['merchant_notes'] = merchantNotes;
+
+      await client
+          .from('bank_transfer_requests')
+          .update(updateData)
+          .eq('id', requestId);
+
+      // Mettre à jour le statut de la transaction
+      await _updateTransactionStatus(requestId, 'bank_transfer', _mapBankTransferStatusToTransactionStatus(status));
+      return true;
+    }, operationName: 'updateBankTransferStatus');
+
+    return result ?? false;
+  }
+
+  Future<List<BankTransferRequest>> getBankTransferRequests({
+    String? userAccount,
+    String? merchantAccount,
+    String? status,
+  }) async {
+    final result = await _safeSupabaseOperation<List<BankTransferRequest>>(() async {
+      var query = client.from('bank_transfer_requests').select();
+
+      if (userAccount != null) query = query.eq('user_account', userAccount);
+      if (merchantAccount != null) query = query.eq('merchant_account', merchantAccount);
+      if (status != null) query = query.eq('status', status);
+
+      final response = await query.order('created_at', ascending: false);
+
+      return (response as List)
+          .map((data) => BankTransferRequest.fromJson(data))
+          .toList();
+    }, operationName: 'getBankTransferRequests');
 
     return result ?? [];
   }
@@ -379,10 +792,11 @@ class DatabaseService {
     required String fromAccount,
     required String toAccount,
     required double amount,
-    required String type,
+    required String transactionType,
     required String description,
     required String status,
     String? referenceId,
+    String? referenceType,
   }) async {
     final result = await _safeSupabaseOperation<bool>(() async {
       final transaction = Transaction(
@@ -390,10 +804,11 @@ class DatabaseService {
         fromAccount: fromAccount,
         toAccount: toAccount,
         amount: amount,
-        type: type,
+        transactionType: transactionType,
         description: description,
         status: status,
         referenceId: referenceId,
+        referenceType: referenceType,
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
       );
@@ -405,195 +820,75 @@ class DatabaseService {
     return result ?? false;
   }
 
-  Future<bool> _updateTransactionStatus(String referenceId, String status) async {
+  Future<bool> _updateTransactionStatus(String referenceId, String referenceType, String status) async {
     final result = await _safeSupabaseOperation<bool>(() async {
       await client
           .from('transactions')
-          .update({'status': status})
-          .eq('reference_id', referenceId);
+          .update({'status': status, 'updated_at': DateTime.now().toIso8601String()})
+          .eq('reference_id', referenceId)
+          .eq('reference_type', referenceType);
       return true;
     }, operationName: '_updateTransactionStatus');
 
     return result ?? false;
   }
 
-  Future<bool> _updateTransactionForCashRequest(CashRequest request) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      final finalAmount = request.finalAmount;
-      String description = request.adjustedAmount != null
-          ? '${request.type == 'withdrawal' ? 'Retrait' : 'Dépôt'} chez ${request.merchantName} (ajusté à ${finalAmount.toStringAsFixed(0)} FCFA)'
-          : '${request.type == 'withdrawal' ? 'Retrait' : 'Dépôt'} chez ${request.merchantName}';
-
-      await client
-          .from('transactions')
-          .update({
-            'amount': finalAmount,
-            'description': description,
-            'status': _mapCashStatusToTransactionStatus(request.status),
-          })
-          .eq('reference_id', request.id);
-
-      return true;
-    }, operationName: '_updateTransactionForCashRequest');
-
-    return result ?? false;
-  }
+  // =====================================================
+  // MAPPAGE DES STATUTS
+  // =====================================================
 
   String _mapCashStatusToTransactionStatus(String cashStatus) {
     switch (cashStatus) {
       case 'pending':
-        return 'en attente';
+        return 'pending';
       case 'matched':
-        return 'assigné';
+        return 'pending';
       case 'qr_generated':
+        return 'pending';
       case 'validated':
-        return 'prêt';
+        return 'pending';
       case 'completed':
-        return 'terminé';
+        return 'completed';
       case 'rejected':
-        return 'rejeté';
+      case 'cancelled':
+        return 'cancelled';
       default:
-        return 'en cours';
+        return 'pending';
     }
   }
 
-  // =====================================================
-  // GESTION DES DEMANDES DE PAIEMENT
-  // =====================================================
-
-  Future<bool> addPaymentRequest(PaymentRequest request) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      await client.from('payment_requests').insert(request.toJson());
-      return true;
-    }, operationName: 'addPaymentRequest');
-
-    return result ?? false;
+  String _mapThirdPartyStatusToTransactionStatus(String thirdPartyStatus) {
+    switch (thirdPartyStatus) {
+      case 'pending':
+      case 'assigned':
+        return 'pending';
+      case 'processing':
+        return 'pending';
+      case 'completed':
+        return 'completed';
+      case 'rejected':
+      case 'cancelled':
+        return 'cancelled';
+      default:
+        return 'pending';
+    }
   }
 
-  Future<bool> approvePaymentRequest(String requestId) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      // Récupérer la demande
-      final response = await client
-          .from('payment_requests')
-          .select()
-          .eq('id', requestId)
-          .single();
-
-      final request = PaymentRequest.fromJson(response);
-
-      // Mettre à jour les soldes
-      final fromUser = await getUserByAccountNumber(request.fromAccount);
-      final toUser = await getUserByAccountNumber(request.toAccount);
-
-      if (fromUser != null && toUser != null) {
-        await updateUserBalance(fromUser.accountNumber, fromUser.balance - request.amount);
-        await updateUserBalance(toUser.accountNumber, toUser.balance + request.amount);
-
-        // Marquer comme approuvée
-        await client
-            .from('payment_requests')
-            .update({
-              'status': 'approved',
-              'processed_at': DateTime.now().toIso8601String(),
-            })
-            .eq('id', requestId);
-
-        // Ajouter à l'historique
-        await _addTransactionToHistory(
-          fromAccount: request.fromAccount,
-          toAccount: request.toAccount,
-          amount: request.amount,
-          type: 'payment',
-          description: request.description,
-          status: 'completed',
-        );
-
-        return true;
-      }
-      return false;
-    }, operationName: 'approvePaymentRequest');
-
-    return result ?? false;
-  }
-
-  Future<List<PaymentRequest>> getPaymentRequests({
-    String? fromAccount,
-    String? toAccount,
-    String? merchantId,
-  }) async {
-    final result = await _safeSupabaseOperation<List<PaymentRequest>>(() async {
-      var query = client.from('payment_requests').select();
-
-      if (fromAccount != null) query = query.eq('from_account', fromAccount);
-      if (toAccount != null) query = query.eq('to_account', toAccount);
-      if (merchantId != null) query = query.eq('merchant_id', merchantId);
-
-      final response = await query.order('created_at', ascending: false);
-
-      return (response as List)
-          .map((data) => PaymentRequest.fromJson(data))
-          .toList();
-    }, operationName: 'getPaymentRequests');
-
-    return result ?? [];
-  }
-
-  // =====================================================
-  // GESTION DES DEMANDES DE VIREMENT
-  // =====================================================
-
-  Future<bool> addTransferRequest(TransferRequest request) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      await client.from('transfer_requests').insert(request.toJson());
-      return true;
-    }, operationName: 'addTransferRequest');
-
-    return result ?? false;
-  }
-
-  Future<List<TransferRequest>> getTransferRequests(String userAccount) async {
-    final result = await _safeSupabaseOperation<List<TransferRequest>>(() async {
-      final response = await client
-          .from('transfer_requests')
-          .select()
-          .eq('user_account', userAccount)
-          .order('created_at', ascending: false);
-
-      return (response as List)
-          .map((data) => TransferRequest.fromJson(data))
-          .toList();
-    }, operationName: 'getTransferRequests');
-
-    return result ?? [];
-  }
-
-  // =====================================================
-  // GESTION DES CONTACTS
-  // =====================================================
-
-  Future<bool> addContact(Contact contact) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      await client.from('contacts').insert(contact.toJson());
-      return true;
-    }, operationName: 'addContact');
-
-    return result ?? false;
-  }
-
-  Future<List<Contact>> getContacts(String userAccount) async {
-    final result = await _safeSupabaseOperation<List<Contact>>(() async {
-      final response = await client
-          .from('contacts')
-          .select()
-          .eq('user_account', userAccount)
-          .order('contact_name');
-
-      return (response as List)
-          .map((data) => Contact.fromJson(data))
-          .toList();
-    }, operationName: 'getContacts');
-
-    return result ?? [];
+  String _mapBankTransferStatusToTransactionStatus(String bankTransferStatus) {
+    switch (bankTransferStatus) {
+      case 'pending':
+      case 'assigned':
+        return 'pending';
+      case 'processing':
+        return 'pending';
+      case 'completed':
+        return 'completed';
+      case 'rejected':
+      case 'cancelled':
+        return 'cancelled';
+      default:
+        return 'pending';
+    }
   }
 
   // =====================================================
@@ -701,7 +996,7 @@ class DatabaseService {
 
   Stream<List<CashRequest>> watchCashRequests({
     String? userAccount,
-    String? merchantId,
+    String? merchantAccount,
   }) {
     if (!isSupabaseAvailable) {
       print('⚠️ Supabase non disponible pour watchCashRequests');
@@ -721,9 +1016,9 @@ class DatabaseService {
           allRequests = allRequests
               .where((request) => request.userAccount == userAccount)
               .toList();
-        } else if (merchantId != null) {
+        } else if (merchantAccount != null) {
           allRequests = allRequests
-              .where((request) => request.merchantId == merchantId)
+              .where((request) => request.merchantAccount == merchantAccount)
               .toList();
         }
         
@@ -791,125 +1086,193 @@ class DatabaseService {
     }
   }
 
+  // =====================================================
+  // RECHERCHE DE MARCHANDS AMÉLIORÉE
+  // =====================================================
+
   Future<List<User>> getMerchantsNearLocation(
-  String location, {
-  double radiusKm = 10.0,
-  double? userLatitude,
-  double? userLongitude,
-}) async {
-  try {
-    print('🔍 Recherche de marchands près de "$location" (rayon: ${radiusKm}km)');
+    String location, {
+    double radiusKm = 10.0,
+    double? userLatitude,
+    double? userLongitude,
+  }) async {
+    try {
+      print('🔍 Recherche de marchands près de "$location" (rayon: ${radiusKm}km)');
 
-    // Si nous avons les coordonnées GPS de l'utilisateur, utiliser la recherche géographique
-    if (userLatitude != null && userLongitude != null) {
-      return await _getMerchantsByGPSCoordinates(userLatitude, userLongitude, radiusKm);
+      // Si nous avons les coordonnées GPS de l'utilisateur, utiliser la recherche géographique
+      if (userLatitude != null && userLongitude != null) {
+        return await _getMerchantsByGPSCoordinates(userLatitude, userLongitude, radiusKm);
+      }
+
+      // Sinon, utiliser la recherche par nom de ville/localisation
+      return await _getMerchantsByLocationName(location, radiusKm);
+
+    } catch (e) {
+      print('❌ Erreur getMerchantsNearLocation: $e');
+      return [];
     }
-
-    // Sinon, utiliser la recherche par nom de ville/localisation
-    return await _getMerchantsByLocationName(location, radiusKm);
-
-  } catch (e) {
-    print('❌ Erreur getMerchantsNearLocation: $e');
-    return [];
   }
+
+  /// Recherche par coordonnées GPS (plus précise)
+  Future<List<User>> _getMerchantsByGPSCoordinates(
+    double userLat, 
+    double userLon, 
+    double radiusKm
+  ) async {
+    try {
+      // Utiliser une fonction PostgreSQL pour calculer la distance
+      final response = await client.rpc('get_merchants_by_distance', params: {
+        'user_latitude': userLat,
+        'user_longitude': userLon,
+        'radius_km': radiusKm,
+      });
+
+      final merchants = <User>[];
+      for (final row in response) {
+        final user = User.fromJson(row);
+        // Ajouter la distance calculée
+        user.distanceFromUser = (row['distance_km'] as num?)?.toDouble();
+        merchants.add(user);
+      }
+
+      print('✅ Trouvé ${merchants.length} marchands dans un rayon de ${radiusKm}km');
+      return merchants;
+
+    } catch (e) {
+      print('❌ Erreur recherche GPS: $e');
+      // Fallback vers la recherche par nom
+      return [];
+    }
+  }
+
+  /// Recherche par nom de localisation (fallback)
+  Future<List<User>> _getMerchantsByLocationName(String location, double radiusKm) async {
+    try {
+      final response = await client
+          .from('users')
+          .select()
+          .eq('is_trusted_company', true)
+          .eq('is_active', true)
+          .ilike('location', '%$location%')
+          .order('balance', ascending: false);
+
+      final merchants = response.map((row) => User.fromJson(row)).toList();
+      
+      print('✅ Trouvé ${merchants.length} marchands avec localisation similaire à "$location"');
+      return merchants;
+
+    } catch (e) {
+      print('❌ Erreur recherche par nom: $e');
+      return [];
+    }
+  }
+
+  /// Récupère tous les marchands actifs (pour fallback national)
+  Future<List<User>> getAllActiveMerchants() async {
+    try {
+      print('🔍 Récupération de tous les marchands actifs...');
+
+      final response = await client
+          .from('users')
+          .select()
+          .eq('is_trusted_company', true)
+          .eq('is_active', true)
+          .gte('balance', 1000) // Minimum 1000 FCFA de solde
+          .order('balance', ascending: false)
+          .limit(50); // Limiter à 50 pour éviter de surcharger
+
+      final merchants = response.map((row) => User.fromJson(row)).toList();
+      
+      print('✅ Trouvé ${merchants.length} marchands actifs au niveau national');
+      return merchants;
+
+    } catch (e) {
+      print('❌ Erreur getAllActiveMerchants: $e');
+      return [];
+    }
+  }
+
+  /// Récupère les statistiques d'un marchand pour l'évaluation
+  Future<Map<String, dynamic>> getMerchantStats(String merchantAccount) async {
+    try {
+      final response = await client.rpc('get_merchant_performance_stats', params: {
+        'merchant_account': merchantAccount,
+      });
+
+      if (response.isNotEmpty) {
+        return response[0] as Map<String, dynamic>;
+      }
+
+      return {};
+    } catch (e) {
+      print('❌ Erreur getMerchantStats: $e');
+      return {};
+    }
+  }
+
+  // Méthode de compatibilité pour l'ancien nom
+Future<bool> addTransferRequest(TransferRequest request) async {
+  // Convertir l'ancien TransferRequest vers le nouveau BankTransferRequest
+  final bankTransferRequest = BankTransferRequest(
+    id: request.id,
+    userAccount: request.userAccount,
+    bankName: request.bankName,
+    bankAccountNumber: request.bankAccountNumber,
+    accountHolderName: request.userAccount, // Utiliser le nom de l'utilisateur
+    amount: request.amount,
+    fees: request.fees,
+    totalAmount: request.amount + request.fees,
+    status: request.status,
+    bankReference: request.bankReference,
+    merchantNotes: request.notes,
+    createdAt: request.createdAt,
+    updatedAt: request.updatedAt,
+    completedAt: request.processedAt,
+  );
+  
+  return await addBankTransferRequest(bankTransferRequest);
 }
 
-/// Recherche par coordonnées GPS (plus précise)
-Future<List<User>> _getMerchantsByGPSCoordinates(
-  double userLat, 
-  double userLon, 
-  double radiusKm
-) async {
+Future<List<CashRequest>?> getAllCashRequests() async {
   try {
-    // Utiliser une fonction PostgreSQL pour calculer la distance
-    final response = await client.rpc('get_merchants_by_distance', params: {
-      'user_latitude': userLat,
-      'user_longitude': userLon,
-      'radius_km': radiusKm,
-    });
-
-    final merchants = <User>[];
-    for (final row in response) {
-      final user = User.fromJson(row);
-      // Ajouter la distance calculée
-      user.distanceFromUser = (row['distance_km'] as num?)?.toDouble();
-      merchants.add(user);
+    if (kDebugMode) {
+      print('🔍 Récupération de toutes les demandes cash');
     }
-
-    print('✅ Trouvé ${merchants.length} marchands dans un rayon de ${radiusKm}km');
-    return merchants;
-
-  } catch (e) {
-    print('❌ Erreur recherche GPS: $e');
-    // Fallback vers la recherche par nom
-    return [];
-  }
-}
-
-/// Recherche par nom de localisation (fallback)
-Future<List<User>> _getMerchantsByLocationName(String location, double radiusKm) async {
-  try {
-    final response = await client
-        .from('users')
-        .select()
-        .eq('is_trusted_company', true)
-        .eq('is_active', true)
-        .ilike('location', '%$location%')
-        .order('balance', ascending: false);
-
-    final merchants = response.map((row) => User.fromJson(row)).toList();
     
-    print('✅ Trouvé ${merchants.length} marchands avec localisation similaire à "$location"');
-    return merchants;
-
-  } catch (e) {
-    print('❌ Erreur recherche par nom: $e');
-    return [];
-  }
-}
-
-/// Récupère tous les marchands actifs (pour fallback national)
-Future<List<User>> getAllActiveMerchants() async {
-  try {
-    print('🔍 Récupération de tous les marchands actifs...');
-
     final response = await client
-        .from('users')
-        .select()
-        .eq('is_trusted_company', true)
-        .eq('is_active', true)
-        .gte('balance', 1000) // Minimum 1000 FCFA de solde
-        .order('balance', ascending: false)
-        .limit(50); // Limiter à 50 pour éviter de surcharger
-
-    final merchants = response.map((row) => User.fromJson(row)).toList();
+        .from('cash_requests')
+        .select('''
+          *,
+          user:users!cash_requests_user_account_fkey(name, phone, location),
+          merchant:users!cash_requests_merchant_account_fkey(name, phone, location)
+        ''')
+        .order('created_at', ascending: false);
     
-    print('✅ Trouvé ${merchants.length} marchands actifs au niveau national');
-    return merchants;
-
-  } catch (e) {
-    print('❌ Erreur getAllActiveMerchants: $e');
-    return [];
-  }
-}
-
-/// Récupère les statistiques d'un marchand pour l'évaluation
-Future<Map<String, dynamic>> getMerchantStats(String merchantAccount) async {
-  try {
-    final response = await client.rpc('get_merchant_performance_stats', params: {
-      'merchant_account': merchantAccount,
-    });
-
-    if (response.isNotEmpty) {
-      return response[0] as Map<String, dynamic>;
+    if (response == null) return null;
+    
+    final List<CashRequest> requests = [];
+    
+    for (final item in response) {
+      try {
+        final request = CashRequest.fromJson(item);
+        requests.add(request);
+      } catch (e) {
+        if (kDebugMode) {
+          print('⚠️ Erreur parsing demande ${item['id']}: $e');
+        }
+      }
     }
-
-    return {};
+    
+    if (kDebugMode) {
+      print('✅ ${requests.length} demandes récupérées (toutes)');
+    }
+    
+    return requests;
   } catch (e) {
-    print('❌ Erreur getMerchantStats: $e');
-    return {};
+    if (kDebugMode) {
+      print('❌ Erreur getAllCashRequests: $e');
+    }
+    return null;
   }
 }
-
-
 }

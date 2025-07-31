@@ -1,70 +1,145 @@
-
+import 'dart:async';
 
 import 'package:cash_management_app/models/data_model.dart';
+import 'package:cash_management_app/providers/app_providers.dart';
+import 'package:cash_management_app/providers/auth_provider.dart';
 import 'package:cash_management_app/utils/app_theme.dart';
-import 'package:cash_management_app/widgets/animated_button.dart';
-import 'package:cash_management_app/widgets/glass_card.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-class QRCodeDisplayScreen extends StatefulWidget {
+class QRDisplayScreen extends StatefulWidget {
   final CashRequest request;
-  final User user;
 
-  const QRCodeDisplayScreen({
+  const QRDisplayScreen({
     super.key,
-    required this.request,
-    required this.user,
+    required this.request, 
+    required User user,
   });
 
   @override
-  _QRCodeDisplayScreenState createState() => _QRCodeDisplayScreenState();
+  _QRDisplayScreenState createState() => _QRDisplayScreenState();
 }
 
-class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
+class _QRDisplayScreenState extends State<QRDisplayScreen>
     with TickerProviderStateMixin {
   late AnimationController _pulseController;
+  late AnimationController _countdownController;
   late Animation<double> _pulseAnimation;
-  late AnimationController _scaleController;
-  late Animation<double> _scaleAnimation;
+  late Animation<double> _countdownAnimation;
+  
+  String? _secureQRData;
+  Timer? _refreshTimer;
+  Timer? _countdownTimer;
+  DateTime? _expirationTime;
+  int _remainingSeconds = 0;
+  bool _isExpired = false;
+  bool _isInitialized = false; // ⭐ AJOUT: Variable manquante
+  final bool _isGeneratingQR = false;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
+    _initializeAnimations();
     
+    // ⭐ CORRECTION: Ne pas régénérer - utiliser le QR existant
+    if (widget.request.qrCode != null && widget.request.qrCode!.isNotEmpty) {
+      setState(() {
+        _secureQRData = widget.request.qrCode;
+        _expirationTime = widget.request.qrExpiresAt;
+        _isInitialized = true;
+        _errorMessage = null;
+      });
+      _startCountdown();
+      
+      if (kDebugMode) {
+        print('✅ QR Code récupéré depuis la demande');
+        print('📱 QR longueur: ${_secureQRData!.length}');
+        print('⏰ Expiration: $_expirationTime');
+      }
+    } else {
+      // Si pas de QR, afficher une erreur
+      setState(() {
+        _errorMessage = 'Aucun QR code généré par le marchand';
+        _isInitialized = false;
+      });
+      
+      if (kDebugMode) {
+        print('❌ Aucun QR code trouvé dans la demande');
+        print('📊 Statut de la demande: ${widget.request.status}');
+      }
+    }
+  }
+
+  void _initializeAnimations() {
     _pulseController = AnimationController(
-      duration: Duration(seconds: 2),
+      duration: const Duration(seconds: 2),
       vsync: this,
     )..repeat();
     
     _pulseAnimation = Tween<double>(
-      begin: 0.8,
-      end: 1.2,
+      begin: 0.95,
+      end: 1.05,
     ).animate(CurvedAnimation(
       parent: _pulseController,
       curve: Curves.easeInOut,
     ));
 
-    _scaleController = AnimationController(
-      duration: Duration(milliseconds: 800),
+    _countdownController = AnimationController(
+      duration: const Duration(seconds: 60),
       vsync: this,
     );
     
-    _scaleAnimation = Tween<double>(
-      begin: 0.0,
-      end: 1.0,
+    _countdownAnimation = Tween<double>(
+      begin: 1.0,
+      end: 0.0,
     ).animate(CurvedAnimation(
-      parent: _scaleController,
-      curve: Curves.elasticOut,
+      parent: _countdownController,
+      curve: Curves.linear,
     ));
+  }
 
-    _scaleController.forward();
+  // ⭐ SUPPRIMÉ: _generateSimpleQR() - Ne plus régénérer côté client
+
+  void _scheduleRefresh() {
+    _refreshTimer?.cancel();
+    // ⭐ CORRECTION: Ne plus planifier de régénération automatique
+    // Le QR doit être géré uniquement par le merchant
+  }
+
+  void _startCountdown() {
+    _countdownTimer?.cancel();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_expirationTime != null) {
+        final now = DateTime.now();
+        final difference = _expirationTime!.difference(now);
+        
+        setState(() {
+          _remainingSeconds = difference.inSeconds;
+          _isExpired = _remainingSeconds <= 0;
+        });
+        
+        if (_isExpired) {
+          timer.cancel();
+          _pulseController.stop();
+          
+          if (kDebugMode) {
+            print('⏰ QR Code expiré');
+          }
+        }
+      }
+    });
   }
 
   @override
   void dispose() {
     _pulseController.dispose();
-    _scaleController.dispose();
+    _countdownController.dispose();
+    _refreshTimer?.cancel();
+    _countdownTimer?.cancel();
     super.dispose();
   }
 
@@ -72,278 +147,279 @@ class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final isTablet = size.width > 600;
-    final isWithdrawal = widget.request.type == 'withdrawal';
-    final hasAdjustments = widget.request.adjustedAmount != null ||
-                          widget.request.pickupDate != null ||
-                          widget.request.merchantNotes != null;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: Text('QR Code - ${isWithdrawal ? 'Retrait' : 'Dépôt'}'),
-        leading: IconButton(
-          icon: Container(
-            padding: EdgeInsets.all(AppTheme.spacingXs),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              boxShadow: AppTheme.shadowSm,
-            ),
-            child: Icon(Icons.arrow_back_rounded, color: AppColors.textPrimary, size: 20),
-          ),
-          onPressed: () => Navigator.pop(context),
-        ),
+        title: Text('QR Code - ${widget.request.type == 'withdrawal' ? 'Retrait' : 'Dépôt'}'),
         actions: [
+          // ⭐ CORRECTION: Pas de régénération côté client
           IconButton(
-            icon: Container(
-              padding: EdgeInsets.all(AppTheme.spacingXs),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [AppColors.sky.withOpacity(0.1), AppColors.sky.withOpacity(0.1)],
-                ),
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              ),
-              child: Icon(Icons.share_rounded, color: AppColors.sky, size: 20),
-            ),
-            onPressed: () => _shareQRCode(),
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => _showRefreshInfo(),
+            tooltip: 'Information rafraîchissement',
+          ),
+          IconButton(
+            icon: const Icon(Icons.info_outline_rounded),
+            onPressed: () => _showSecurityInfo(),
+            tooltip: 'Informations de sécurité',
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: EdgeInsets.all(AppTheme.spacingLg),
-        child: Column(
-          children: [
-            if (hasAdjustments) ...[
-              _buildMerchantAdjustmentsCard(isTablet),
-              SizedBox(height: AppTheme.spacingXl),
-            ],
-            _buildQRCodeCard(isTablet),
-            SizedBox(height: AppTheme.spacingXl),
-            _buildTransactionDetails(isTablet),
-            SizedBox(height: AppTheme.spacingXl),
-            _buildInstructions(isTablet),
-          ],
-        ),
+      body: Consumer<CashRequestsProvider>(
+        builder: (context, cashProvider, child) {
+          // Trouver la demande mise à jour
+          final updatedRequest = cashProvider.cashRequests
+              .firstWhere((req) => req.id == widget.request.id, 
+                        orElse: () => widget.request);
+          
+          return SingleChildScrollView(
+            padding: EdgeInsets.all(AppTheme.spacingLg),
+            child: Column(
+              children: [
+                // Statut de sécurité
+                _buildSecurityStatusCard(isTablet, updatedRequest),
+                SizedBox(height: AppTheme.spacingXl),
+                
+                // QR Code principal
+                _buildMainQRCard(isTablet, updatedRequest),
+                SizedBox(height: AppTheme.spacingXl),
+                
+                // Informations de transaction
+                _buildTransactionDetails(isTablet, updatedRequest),
+                SizedBox(height: AppTheme.spacingXl),
+                
+                // Instructions de sécurité
+                _buildSecurityInstructions(isTablet),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 
-  Widget _buildMerchantAdjustmentsCard(bool isTablet) {
+  Widget _buildSecurityStatusCard(bool isTablet, CashRequest request) {
+    Color statusColor;
+    IconData statusIcon;
+    String statusText;
+    
+    if (request.status == 'completed') {
+      statusColor = AppColors.success;
+      statusIcon = Icons.check_circle_outline;
+      statusText = 'Transaction terminée';
+    } else if (request.status == 'validated') {
+      statusColor = AppColors.primary;
+      statusIcon = Icons.timer_outlined;
+      statusText = 'En cours de validation';
+    } else if (_isExpired) {
+      statusColor = AppColors.error;
+      statusIcon = Icons.error_outline_rounded;
+      statusText = 'Code expiré';
+    } else if (_remainingSeconds < 300) {
+      statusColor = AppColors.warning;
+      statusIcon = Icons.warning_amber_rounded;
+      statusText = 'Expire bientôt';
+    } else if (_isInitialized && _secureQRData != null) {
+      statusColor = AppColors.success;
+      statusIcon = Icons.security_rounded;
+      statusText = 'Code actif';
+    } else {
+      statusColor = AppColors.error;
+      statusIcon = Icons.error_outline_rounded;
+      statusText = 'Code non disponible';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(AppTheme.spacingLg),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [statusColor.withOpacity(0.1), statusColor.withOpacity(0.05)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+        border: Border.all(color: statusColor.withOpacity(0.3), width: 2),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: EdgeInsets.all(AppTheme.spacingMd),
+                decoration: BoxDecoration(
+                  color: statusColor.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                ),
+                child: Icon(statusIcon, color: statusColor, size: isTablet ? 32 : 28),
+              ),
+              SizedBox(width: AppTheme.spacingMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      statusText,
+                      style: TextStyle(
+                        fontSize: isTablet ? 18 : 16,
+                        fontWeight: FontWeight.w700,
+                        color: statusColor,
+                      ),
+                    ),
+                    if (!_isExpired && request.status != 'completed' && _isInitialized) ...[
+                      SizedBox(height: AppTheme.spacing2xs),
+                      Text(
+                        'Expire dans ${_formatCountdown(_remainingSeconds)}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    if (request.status == 'completed') ...[
+                      SizedBox(height: AppTheme.spacing2xs),
+                      Text(
+                        'Transaction validée avec succès',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: AppColors.success,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (!_isExpired && request.status != 'completed' && _isInitialized)
+                _buildCountdownCircle(),
+            ],
+          ),
+          
+          if (_isExpired && request.status != 'completed') ...[
+            SizedBox(height: AppTheme.spacingMd),
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.all(AppTheme.spacingMd),
+              decoration: BoxDecoration(
+                color: AppColors.error.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, color: AppColors.error, size: 20),
+                  SizedBox(width: AppTheme.spacingSm),
+                  Expanded(
+                    child: Text(
+                      'QR code expiré. Contactez le marchand pour générer un nouveau code.',
+                      style: TextStyle(
+                        color: AppColors.error,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          if (_errorMessage != null) ...[
+            SizedBox(height: AppTheme.spacingMd),
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.all(AppTheme.spacingMd),
+              decoration: BoxDecoration(
+                color: AppColors.error.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, color: AppColors.error, size: 20),
+                  SizedBox(width: AppTheme.spacingSm),
+                  Expanded(
+                    child: Text(
+                      _errorMessage!,
+                      style: TextStyle(
+                        color: AppColors.error,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCountdownCircle() {
+    final progress = _remainingSeconds / (15 * 60); // 15 minutes total
+    final color = progress > 0.5 ? AppColors.success :
+                  progress > 0.2 ? AppColors.warning :
+                  AppColors.error;
+
+    return SizedBox(
+      width: 50,
+      height: 50,
+      child: Stack(
+        children: [
+          CircularProgressIndicator(
+            value: progress,
+            strokeWidth: 4,
+            backgroundColor: color.withOpacity(0.2),
+            valueColor: AlwaysStoppedAnimation<Color>(color),
+          ),
+          Center(
+            child: Text(
+              '${(_remainingSeconds / 60).ceil()}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMainQRCard(bool isTablet, CashRequest request) {
     return AnimatedBuilder(
-      animation: _scaleAnimation,
+      animation: _pulseAnimation,
       builder: (context, child) {
         return Transform.scale(
-          scale: _scaleAnimation.value,
+          scale: (_isExpired || request.status == 'completed') ? 1.0 : _pulseAnimation.value,
           child: Container(
             width: double.infinity,
             padding: EdgeInsets.all(AppTheme.spacingXl),
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [AppColors.amber, AppColors.amber.withOpacity(0.8)],
+                colors: (_isExpired || request.status == 'completed') 
+                  ? [AppColors.surface, AppColors.surface]
+                  : [Colors.white, Colors.white.withOpacity(0.9)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
-              borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.amber.withOpacity(0.3),
-                  blurRadius: 25,
-                  offset: Offset(0, 15),
-                ),
-              ],
+              borderRadius: BorderRadius.circular(AppTheme.radius2xl),
+              boxShadow: (_isExpired || request.status == 'completed') 
+                ? AppTheme.shadowSm
+                : [
+                    BoxShadow(
+                      color: AppColors.primary.withOpacity(0.3),
+                      blurRadius: 30,
+                      offset: const Offset(0, 15),
+                    ),
+                  ],
             ),
             child: Column(
               children: [
-                Container(
-                  padding: EdgeInsets.all(AppTheme.spacingMd),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                  ),
-                  child: Icon(
-                    Icons.update_rounded,
-                    size: isTablet ? 48 : 40,
-                    color: Colors.white,
-                  ),
-                ),
-                SizedBox(height: AppTheme.spacingMd),
-                Text(
-                  'Informations Mises à Jour',
-                  style: TextStyle(
-                    fontSize: isTablet ? 20 : 18,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                SizedBox(height: AppTheme.spacingXs),
-                Text(
-                  'Le merchant a ajusté votre demande',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.white.withOpacity(0.9),
-                    fontWeight: FontWeight.w500,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                SizedBox(height: AppTheme.spacingLg),
-                
-                // Montant ajusté
-                if (widget.request.adjustedAmount != null) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.all(AppTheme.spacingMd),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Montant demandé:',
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.8),
-                                fontSize: 14,
-                              ),
-                            ),
-                            Text(
-                              '${widget.request.amount.toStringAsFixed(0)} FCFA',
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.8),
-                                fontSize: 14,
-                                decoration: TextDecoration.lineThrough,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: AppTheme.spacingXs),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Montant proposé:',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              '${widget.request.adjustedAmount!.toStringAsFixed(0)} FCFA',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: AppTheme.spacingMd),
-                ],
-                
-                // Date de récupération
-                if (widget.request.pickupDate != null) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.all(AppTheme.spacingMd),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.schedule_rounded, color: Colors.white, size: 20),
-                        SizedBox(width: AppTheme.spacingSm),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Récupération prévue:',
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.8),
-                                  fontSize: 12,
-                                ),
-                              ),
-                              Text(
-                                _formatPickupDateTime(widget.request.pickupDate!),
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: AppTheme.spacingMd),
-                ],
-                
-                // Notes du merchant
-                if (widget.request.merchantNotes != null && widget.request.merchantNotes!.isNotEmpty) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.all(AppTheme.spacingMd),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(Icons.info_outline_rounded, color: Colors.white, size: 18),
-                            SizedBox(width: AppTheme.spacingSm),
-                            Text(
-                              'Instructions du merchant:',
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.8),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: AppTheme.spacingXs),
-                        Text(
-                          widget.request.merchantNotes!,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildQRCodeCard(bool isTablet) {
-    return AnimatedBuilder(
-      animation: _scaleAnimation,
-      builder: (context, child) {
-        return Transform.scale(
-          scale: _scaleAnimation.value,
-          child: GlassCard(
-            child: Column(
-              children: [
+                // En-tête du QR
                 Row(
                   children: [
                     Container(
@@ -354,31 +430,44 @@ class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
                         ),
                         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                       ),
-                      child: Icon(Icons.qr_code_rounded, color: AppColors.primary, size: isTablet ? 28 : 24),
+                      child: Icon(Icons.qr_code_2_rounded, color: AppColors.primary, size: isTablet ? 28 : 24),
                     ),
-                    SizedBox(width: AppTheme.spacingSm),
+                    SizedBox(width: AppTheme.spacingMd),
                     Expanded(
-                      child: Text(
-                        'Votre QR Code',
-                        style: TextStyle(
-                          fontSize: isTablet ? 20 : 18,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Code QR de Transaction',
+                            style: TextStyle(
+                              fontSize: isTablet ? 20 : 18,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            _isInitialized ? 'Présentez ce code au marchand' : 'En attente de génération',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     Container(
                       padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingXs, vertical: AppTheme.spacing2xs),
                       decoration: BoxDecoration(
-                        color: AppColors.success.withOpacity(0.1),
+                        color: _getStatusColor(request.status).withOpacity(0.1),
                         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                       ),
                       child: Text(
-                        'PRÊT',
+                        _getStatusText(request.status),
                         style: TextStyle(
                           fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.success,
+                          fontWeight: FontWeight.w700,
+                          color: _getStatusColor(request.status),
                         ),
                       ),
                     ),
@@ -387,89 +476,28 @@ class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
                 
                 SizedBox(height: AppTheme.spacingXl),
                 
-                // QR Code réel avec animation de pulsation
-                AnimatedBuilder(
-                  animation: _pulseAnimation,
-                  builder: (context, child) {
-                    return Transform.scale(
-                      scale: _pulseAnimation.value,
-                      child: Container(
-                        width: isTablet ? 280 : 240,
-                        height: isTablet ? 280 : 240,
-                        padding: EdgeInsets.all(AppTheme.spacingMd),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.primary.withOpacity(0.3),
-                              blurRadius: 30,
-                              offset: Offset(0, 15),
-                            ),
-                          ],
-                        ),
-                        child: widget.request.qrCode != null
-                          ? QrImageView(
-                              data: widget.request.qrCode!,
-                              version: QrVersions.auto,
-                              size: isTablet ? 200 : 160,
-                              backgroundColor: Colors.white,
-                              foregroundColor: AppColors.textPrimary,
-                              padding: EdgeInsets.all(AppTheme.spacingXs),
-                            )
-                          : Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  CircularProgressIndicator(
-                                    valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
-                                  ),
-                                  SizedBox(height: AppTheme.spacingSm),
-                                  Text(
-                                    'Génération du QR Code...',
-                                    style: TextStyle(
-                                      color: AppColors.textSecondary,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                      ),
-                    );
-                  },
-                ),
+                // QR Code
+                if (_secureQRData != null && _isInitialized)
+                  _buildQRCodeDisplay(isTablet, request)
+                else
+                  _buildNoQRCodeView(isTablet),
                 
-                SizedBox(height: AppTheme.spacingMd),
+                SizedBox(height: AppTheme.spacingLg),
                 
-                // Options de partage
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _buildActionButton(
-                      icon: Icons.person_add_rounded,
-                      label: 'Partager à un proche',
-                      color: AppColors.lavender,
-                      onTap: () => _shareToTrustedPerson(),
-                    ),
-                    _buildActionButton(
-                      icon: Icons.screenshot_rounded,
-                      label: 'Capturer',
-                      color: AppColors.sky,
-                      onTap: () => _captureQRCode(),
-                    ),
-                    _buildActionButton(
-                      icon: Icons.share_rounded,
-                      label: 'Partager',
-                      color: AppColors.emerald,
-                      onTap: () => _shareQRCode(),
-                    ),
-                  ],
-                ),
+                // Actions QR
+                if (!_isExpired && request.status != 'completed' && _secureQRData != null && _isInitialized) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      _buildQRAction(Icons.copy_rounded, 'Copier', () => _copyQRData()),
+                      _buildQRAction(Icons.share_rounded, 'Partager', () => _shareQR()),
+                      _buildQRAction(Icons.save_alt_rounded, 'Sauver', () => _saveQR()),
+                    ],
+                  ),
+                  SizedBox(height: AppTheme.spacingLg),
+                ],
                 
-                SizedBox(height: AppTheme.spacingXl),
-                
-                // Montant final à afficher
+                // Montant de la transaction
                 Container(
                   width: double.infinity,
                   padding: EdgeInsets.all(AppTheme.spacingLg),
@@ -503,15 +531,18 @@ class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
                           letterSpacing: -1,
                         ),
                       ),
-                      if (widget.request.adjustedAmount != null)
+                      if (widget.request.adjustedAmount != null && 
+                          widget.request.adjustedAmount != widget.request.amount) ...[
+                        SizedBox(height: AppTheme.spacingXs),
                         Text(
-                          '(Ajusté par le merchant)',
+                          'Montant ajusté par le marchand',
                           style: TextStyle(
                             color: Colors.white.withOpacity(0.8),
-                            fontSize: 12,
-                            fontStyle: FontStyle.italic,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -523,12 +554,124 @@ class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
     );
   }
 
-  Widget _buildActionButton({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
+  // ⭐ CORRECTION: Vue quand pas de QR code
+  Widget _buildNoQRCodeView(bool isTablet) {
+    return Container(
+      width: isTablet ? 280 : 240,
+      height: isTablet ? 280 : 240,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        border: Border.all(color: AppColors.textTertiary.withOpacity(0.3)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.qr_code_rounded, // ⭐ CORRECTION: Icône existante
+            color: AppColors.textSecondary, 
+            size: 48
+          ),
+          SizedBox(height: AppTheme.spacingMd),
+          Text(
+            'QR Code non disponible',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          SizedBox(height: AppTheme.spacingXs),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingMd),
+            child: Text(
+              'Le marchand doit d\'abord valider votre demande pour générer le QR code',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQRCodeDisplay(bool isTablet, CashRequest request) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: isTablet ? 280 : 240,
+          height: isTablet ? 280 : 240,
+          padding: EdgeInsets.all(AppTheme.spacingMd),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            boxShadow: AppTheme.shadowMd,
+          ),
+          child: QrImageView(
+            data: _secureQRData!,
+            version: QrVersions.auto,
+            size: isTablet ? 240 : 200,
+            backgroundColor: Colors.white,
+            foregroundColor: (_isExpired || request.status == 'completed') 
+              ? AppColors.textSecondary 
+              : AppColors.textPrimary,
+            padding: EdgeInsets.all(AppTheme.spacingXs),
+            errorCorrectionLevel: QrErrorCorrectLevel.H,
+          ),
+        ),
+        
+        // Overlay d'expiration ou de completion
+        if (_isExpired || request.status == 'completed')
+          Container(
+            width: isTablet ? 280 : 240,
+            height: isTablet ? 280 : 240,
+            decoration: BoxDecoration(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  request.status == 'completed' 
+                    ? Icons.check_circle_outline 
+                    : Icons.access_time_filled_rounded, 
+                  color: Colors.white, 
+                  size: isTablet ? 48 : 40
+                ),
+                SizedBox(height: AppTheme.spacingSm),
+                Text(
+                  request.status == 'completed' 
+                    ? 'Transaction Terminée' 
+                    : 'Code Expiré',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: isTablet ? 18 : 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SizedBox(height: AppTheme.spacingXs),
+                Text(
+                  request.status == 'completed' 
+                    ? 'Validation réussie' 
+                    : 'Contactez le marchand',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildQRAction(IconData icon, String label, VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -537,23 +680,22 @@ class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
           vertical: AppTheme.spacingXs,
         ),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
+          color: AppColors.primary.withOpacity(0.1),
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          border: Border.all(color: color.withOpacity(0.3)),
+          border: Border.all(color: AppColors.primary.withOpacity(0.3)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 20),
+            Icon(icon, color: AppColors.primary, size: 20),
             SizedBox(height: AppTheme.spacing2xs),
             Text(
               label,
               style: TextStyle(
                 fontSize: 10,
-                color: color,
+                color: AppColors.primary,
                 fontWeight: FontWeight.w600,
               ),
-              textAlign: TextAlign.center,
             ),
           ],
         ),
@@ -561,682 +703,368 @@ class _QRCodeDisplayScreenState extends State<QRCodeDisplayScreen>
     );
   }
 
-  Widget _buildTransactionDetails(bool isTablet) {
-    return GlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingSm),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppColors.sky.withOpacity(0.2), AppColors.sky.withOpacity(0.1)],
-                  ),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                ),
-                child: Icon(Icons.receipt_long_rounded, color: AppColors.sky, size: isTablet ? 28 : 24),
-              ),
-              SizedBox(width: AppTheme.spacingSm),
-              Text(
-                'Détails de la Transaction',
-                style: TextStyle(
-                  fontSize: isTablet ? 20 : 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ],
-          ),
-          
-          SizedBox(height: AppTheme.spacingLg),
-          
-          Container(
-            padding: EdgeInsets.all(AppTheme.spacingMd),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceVariant,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            ),
-            child: Column(
-              children: [
-                _buildDetailRow('Type de transaction:', widget.request.type == 'withdrawal' ? 'Retrait de cash' : 'Dépôt de cash'),
-                _buildDetailRow('Merchant:', widget.request.merchantName ?? 'Non assigné'),
-                _buildDetailRow('Localisation:', widget.request.merchantLocation ?? 'Non spécifiée'),
-                _buildDetailRow('Demande créée:', _formatDateTime(widget.request.createdAt)),
-                if (widget.request.pickupDate != null)
-                  _buildDetailRow('Récupération prévue:', _formatPickupDateTime(widget.request.pickupDate!), 
-                    valueColor: AppColors.primary),
-                _buildDetailRow('Statut:', 'Prêt à scanner', valueColor: AppColors.success),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInstructions(bool isTablet) {
-    return GlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingSm),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppColors.emerald.withOpacity(0.2), AppColors.emerald.withOpacity(0.1)],
-                  ),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                ),
-                child: Icon(Icons.help_outline_rounded, color: AppColors.emerald, size: isTablet ? 28 : 24),
-              ),
-              SizedBox(width: AppTheme.spacingSm),
-              Text(
-                'Instructions',
-                style: TextStyle(
-                  fontSize: isTablet ? 20 : 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ],
-          ),
-          
-          SizedBox(height: AppTheme.spacingLg),
-          
-          Column(
-            children: [
-              _buildInstructionStep(
-                '1',
-                'Rendez-vous chez le merchant',
-                widget.request.merchantLocation ?? 'Localisation non spécifiée',
-                Icons.location_on_rounded,
-                AppColors.primary,
-              ),
-              
-              if (widget.request.pickupDate != null) ...[
-                SizedBox(height: AppTheme.spacingMd),
-                _buildInstructionStep(
-                  '2',
-                  'Respectez la date et l\'heure',
-                  _formatPickupDateTime(widget.request.pickupDate!),
-                  Icons.schedule_rounded,
-                  AppColors.amber,
-                ),
-              ],
-              
-              SizedBox(height: AppTheme.spacingMd),
-              _buildInstructionStep(
-                widget.request.pickupDate != null ? '3' : '2',
-                'Présentez ce QR code',
-                'Le merchant scannera votre code pour finaliser la transaction',
-                Icons.qr_code_scanner_rounded,
-                AppColors.accent,
-              ),
-              
-              if (widget.request.merchantNotes != null && widget.request.merchantNotes!.isNotEmpty) ...[
-                SizedBox(height: AppTheme.spacingMd),
-                _buildInstructionStep(
-                  widget.request.pickupDate != null ? '4' : '3',
-                  'Instructions spéciales',
-                  widget.request.merchantNotes!,
-                  Icons.info_outline_rounded,
-                  AppColors.lavender,
-                ),
-              ],
-            ],
-          ),
-          
-          SizedBox(height: AppTheme.spacingLg),
-          
-          Container(
-            width: double.infinity,
-            padding: EdgeInsets.all(AppTheme.spacingMd),
-            decoration: BoxDecoration(
-              color: AppColors.success.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              border: Border.all(color: AppColors.success.withOpacity(0.3)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.security_rounded, color: AppColors.success, size: 20),
-                SizedBox(width: AppTheme.spacingSm),
-                Expanded(
-                  child: Text(
-                    'Ce QR code est sécurisé et ne peut être utilisé qu\'une seule fois.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.success,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDetailRow(String label, String value, {Color? valueColor}) {
-    return Container(
-      margin: EdgeInsets.only(bottom: AppTheme.spacingXs),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              color: AppColors.textSecondary,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          Flexible(
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 14,
-                color: valueColor ?? AppColors.textPrimary,
-                fontWeight: FontWeight.w600,
-              ),
-              textAlign: TextAlign.end,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInstructionStep(String number, String title, String description, IconData icon, Color color) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 32,
-          height: 32,
+  Widget _buildTransactionDetails(bool isTablet, CashRequest request) {
+    return Consumer<AuthProvider>(
+      builder: (context, authProvider, child) {
+        return Container(
+          width: double.infinity,
+          padding: EdgeInsets.all(AppTheme.spacingLg),
           decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+            boxShadow: AppTheme.shadowSm,
           ),
-          child: Center(
-            child: Text(
-              number,
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-        SizedBox(width: AppTheme.spacingMd),
-        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(icon, color: color, size: 18),
+                  Icon(Icons.info_outline_rounded, color: AppColors.primary, size: isTablet ? 24 : 20),
+                  SizedBox(width: AppTheme.spacingSm),
+                  Text(
+                    'Détails de la Transaction',
+                    style: TextStyle(
+                      fontSize: isTablet ? 18 : 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: AppTheme.spacingMd),
+              
+              _buildSecureDetailRow('👤 Utilisateur:', authProvider.currentUser?.name ?? 'N/A'),
+              _buildSecureDetailRow('🏪 Marchand:', request.merchantName ?? 'En attente d\'assignation'),
+              _buildSecureDetailRow('📍 Localisation:', request.merchantLocation ?? 'Non spécifiée'),
+              _buildSecureDetailRow('🆔 Request ID:', '${request.id.substring(0, 8)}...'),
+              _buildSecureDetailRow('📊 Statut:', _getStatusText(request.status)),
+              if (_expirationTime != null)
+                _buildSecureDetailRow('⏳ Expire à:', _formatDateTime(_expirationTime!)),
+              if (request.pickupDate != null)
+                _buildSecureDetailRow('📅 Récupération:', _formatDateTime(request.pickupDate!)),
+              if (request.merchantNotes != null && request.merchantNotes!.isNotEmpty)
+                _buildSecureDetailRow('📝 Instructions:', request.merchantNotes!),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSecureDetailRow(String label, String value) {
+    return Container(
+      margin: EdgeInsets.only(bottom: AppTheme.spacingXs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSecurityInstructions(bool isTablet) {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(AppTheme.spacingLg),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [AppColors.primary.withOpacity(0.1), AppColors.primary.withOpacity(0.05)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+        border: Border.all(color: AppColors.primary.withOpacity(0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.lightbulb_outline_rounded, color: AppColors.primary, size: isTablet ? 24 : 20),
+              SizedBox(width: AppTheme.spacingSm),
+              Text(
+                'Instructions d\'utilisation',
+                style: TextStyle(
+                  fontSize: isTablet ? 18 : 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: AppTheme.spacingMd),
+          
+          _buildSecurityInstruction('📱', 'Présentez cet écran au marchand'),
+          _buildSecurityInstruction('🔍', 'Le marchand scannera votre QR code'),
+          _buildSecurityInstruction('⏰', 'Le code expire automatiquement pour votre sécurité'),
+          _buildSecurityInstruction('🚫', 'Ne partagez jamais votre code avec des inconnus'),
+          _buildSecurityInstruction('✅', 'Vérifiez toujours l\'identité du marchand'),
+          _buildSecurityInstruction('🔒', 'Ce code est unique à cette transaction'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSecurityInstruction(String icon, String text) {
+    return Container(
+      margin: EdgeInsets.only(bottom: AppTheme.spacingXs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(icon, style: const TextStyle(fontSize: 16)),
+          SizedBox(width: AppTheme.spacingSm),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _getStatusColor(String status) {
+    switch (status) {
+      case 'completed':
+        return AppColors.success;
+      case 'validated':
+      case 'qr_generated':
+        return AppColors.primary;
+      case 'cancelled':
+      case 'rejected':
+        return AppColors.error;
+      case 'pending':
+      case 'matched':
+        return AppColors.warning;
+      default:
+        return AppColors.textSecondary;
+    }
+  }
+
+  String _getStatusText(String status) {
+    switch (status) {
+      case 'pending':
+        return 'EN ATTENTE';
+      case 'matched':
+        return 'ASSIGNÉ';
+      case 'qr_generated':
+        return 'QR GÉNÉRÉ';
+      case 'validated':
+        return 'VALIDÉ';
+      case 'completed':
+        return 'TERMINÉ';
+      case 'cancelled':
+        return 'ANNULÉ';
+      case 'rejected':
+        return 'REJETÉ';
+      default:
+        return status.toUpperCase();
+    }
+  }
+
+  void _copyQRData() {
+    if (_secureQRData != null && !_isExpired) {
+      Clipboard.setData(ClipboardData(text: _secureQRData!));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle, color: Colors.white, size: 20),
+              SizedBox(width: AppTheme.spacingSm),
+              const Text('Code QR copié dans le presse-papiers'),
+            ],
+          ),
+          backgroundColor: AppColors.success,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusMd)),
+        ),
+      );
+    }
+  }
+
+  void _shareQR() {
+    if (!_isExpired) {
+      // Implémentation du partage
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Fonctionnalité de partage en cours de développement'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+    }
+  }
+
+  void _saveQR() {
+    if (!_isExpired) {
+      // Implémentation de la sauvegarde
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Fonctionnalité de sauvegarde en cours de développement'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
+  }
+
+  // ⭐ NOUVEAU: Information sur le rafraîchissement
+  void _showRefreshInfo() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
+        title: Row(
+          children: [
+            Icon(Icons.info_outline, color: AppColors.primary),
+            SizedBox(width: AppTheme.spacingSm),
+            const Text('Information'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Le QR code est généré uniquement par le marchand après validation de votre demande.',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            const Text(
+              'Si votre code a expiré ou n\'est pas disponible, contactez directement le marchand pour qu\'il génère un nouveau code.',
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            Container(
+              padding: EdgeInsets.all(AppTheme.spacingMd),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.security_rounded, color: AppColors.primary, size: 16),
                   SizedBox(width: AppTheme.spacingXs),
                   Expanded(
                     child: Text(
-                      title,
+                      'Cette mesure garantit la sécurité de vos transactions.',
                       style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                        fontSize: 12,
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
                 ],
               ),
-              SizedBox(height: AppTheme.spacing2xs),
-              Text(
-                description,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Compris'),
+          ),
+        ],
+      ),
     );
+  }
+
+  void _showSecurityInfo() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
+        title: Row(
+          children: [
+            Icon(Icons.security, color: AppColors.primary),
+            SizedBox(width: AppTheme.spacingSm),
+            const Text('Sécurité du QR Code'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Votre QR code utilise plusieurs couches de sécurité :',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            _buildSecurityFeature('🔐 Chiffrement sécurisé', 'Données protégées par chiffrement'),
+            _buildSecurityFeature('⏰ Expiration automatique', 'Code invalide après expiration'),
+            _buildSecurityFeature('🔢 Code unique', 'Impossible à réutiliser'),
+            _buildSecurityFeature('🆔 Lié à la demande', 'Spécifique à votre transaction'),
+            _buildSecurityFeature('👤 Validation marchand', 'Seul le bon marchand peut traiter'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Compris'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSecurityFeature(String title, String description) {
+    return Container(
+      margin: EdgeInsets.only(bottom: AppTheme.spacingMd),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: AppColors.primary,
+              fontSize: 14,
+            ),
+          ),
+          SizedBox(height: AppTheme.spacing2xs),
+          Text(
+            description,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatCountdown(int seconds) {
+    final minutes = seconds ~/ 60;
+    final remainingSeconds = seconds % 60;
+    return '${minutes}m ${remainingSeconds}s';
   }
 
   String _formatDateTime(DateTime dateTime) {
     return '${dateTime.day}/${dateTime.month}/${dateTime.year} ${dateTime.hour}:${dateTime.minute.toString().padLeft(2, '0')}';
-  }
-
-  String _formatPickupDateTime(DateTime dateTime) {
-    final now = DateTime.now();
-    final tomorrow = DateTime(now.year, now.month, now.day + 1);
-    final today = DateTime(now.year, now.month, now.day);
-    
-    String dateStr;
-    if (dateTime.day == today.day && dateTime.month == today.month && dateTime.year == today.year) {
-      dateStr = 'Aujourd\'hui';
-    } else if (dateTime.day == tomorrow.day && dateTime.month == tomorrow.month && dateTime.year == tomorrow.year) {
-      dateStr = 'Demain';
-    } else {
-      dateStr = '${dateTime.day}/${dateTime.month}/${dateTime.year}';
-    }
-    
-    return '$dateStr à ${dateTime.hour}:${dateTime.minute.toString().padLeft(2, '0')}';
-  }
-
-  void _shareToTrustedPerson() {
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
-        child: Container(
-          padding: EdgeInsets.all(AppTheme.spacingXl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingMd),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppColors.lavender.withOpacity(0.2), AppColors.lavender.withOpacity(0.1)],
-                  ),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                ),
-                child: Icon(Icons.person_add_rounded, size: 48, color: AppColors.lavender),
-              ),
-              SizedBox(height: AppTheme.spacingMd),
-              Text(
-                'Partager à un Proche',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              SizedBox(height: AppTheme.spacingXs),
-              Text(
-                'Permettez à quelqu\'un d\'autre d\'effectuer cette transaction pour vous',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: AppColors.textSecondary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              SizedBox(height: AppTheme.spacingLg),
-              
-              TextField(
-                decoration: InputDecoration(
-                  labelText: 'Nom de la personne de confiance',
-                  prefixIcon: Icon(Icons.person_rounded, color: AppColors.lavender),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    borderSide: BorderSide(color: AppColors.lavender, width: 2),
-                  ),
-                  filled: true,
-                  fillColor: AppColors.surface,
-                ),
-              ),
-              
-              SizedBox(height: AppTheme.spacingMd),
-              
-              TextField(
-                decoration: InputDecoration(
-                  labelText: 'Téléphone (optionnel)',
-                  prefixIcon: Icon(Icons.phone_rounded, color: AppColors.lavender),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    borderSide: BorderSide(color: AppColors.lavender, width: 2),
-                  ),
-                  filled: true,
-                  fillColor: AppColors.surface,
-                ),
-                keyboardType: TextInputType.phone,
-              ),
-              
-              SizedBox(height: AppTheme.spacingLg),
-              
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingMd),
-                decoration: BoxDecoration(
-                  color: AppColors.warning.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  border: Border.all(color: AppColors.warning.withOpacity(0.3)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline_rounded, color: AppColors.warning, size: 20),
-                    SizedBox(width: AppTheme.spacingSm),
-                    Expanded(
-                      child: Text(
-                        'Cette personne pourra utiliser votre QR code pour effectuer la transaction.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.warning,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              
-              SizedBox(height: AppTheme.spacingLg),
-              
-              Row(
-                children: [
-                  Expanded(
-                    child: AnimatedButton(
-                      text: 'Annuler',
-                      onPressed: () => Navigator.pop(context),
-                      backgroundColor: AppColors.textSecondary,
-                    ),
-                  ),
-                  SizedBox(width: AppTheme.spacingMd),
-                  Expanded(
-                    child: AnimatedButton(
-                      text: 'Partager',
-                      onPressed: () {
-                        Navigator.pop(context);
-                        _confirmTrustedPersonShare();
-                      },
-                      backgroundColor: AppColors.lavender,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _confirmTrustedPersonShare() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
-            SizedBox(width: AppTheme.spacingSm),
-            Expanded(
-              child: Text('QR code partagé avec succès. Votre proche peut maintenant l\'utiliser.'),
-            ),
-          ],
-        ),
-        backgroundColor: AppColors.success,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusMd)),
-        margin: EdgeInsets.all(AppTheme.spacingMd),
-        duration: Duration(seconds: 4),
-      ),
-    );
-  }
-
-  void _captureQRCode() {
-    // Simulation de capture d'écran du QR code
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
-        child: Container(
-          padding: EdgeInsets.all(AppTheme.spacingXl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingMd),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppColors.sky.withOpacity(0.2), AppColors.sky.withOpacity(0.1)],
-                  ),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                ),
-                child: Icon(Icons.screenshot_rounded, size: 48, color: AppColors.sky),
-              ),
-              SizedBox(height: AppTheme.spacingMd),
-              Text(
-                'Capture d\'écran réussie !',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              SizedBox(height: AppTheme.spacingXs),
-              Text(
-                'Votre QR code a été sauvegardé dans votre galerie photo',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: AppColors.textSecondary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              SizedBox(height: AppTheme.spacingLg),
-              Row(
-                children: [
-                  Expanded(
-                    child: AnimatedButton(
-                      text: 'Voir dans la galerie',
-                      icon: Icons.photo_library_rounded,
-                      onPressed: () => Navigator.pop(context),
-                      backgroundColor: AppColors.sky,
-                    ),
-                  ),
-                  SizedBox(width: AppTheme.spacingMd),
-                  Expanded(
-                    child: AnimatedButton(
-                      text: 'Fermer',
-                      onPressed: () => Navigator.pop(context),
-                      backgroundColor: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _shareQRCode() {
-    // Options de partage du QR code
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
-        child: Container(
-          padding: EdgeInsets.all(AppTheme.spacingXl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingMd),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppColors.emerald.withOpacity(0.2), AppColors.emerald.withOpacity(0.1)],
-                  ),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                ),
-                child: Icon(Icons.share_rounded, size: 48, color: AppColors.emerald),
-              ),
-              SizedBox(height: AppTheme.spacingMd),
-              Text(
-                'Partager le QR Code',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              SizedBox(height: AppTheme.spacingXs),
-              Text(
-                'Choisissez comment partager votre QR code',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: AppColors.textSecondary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              SizedBox(height: AppTheme.spacingLg),
-              
-              // Options de partage
-              Column(
-                children: [
-                  _buildShareOption(
-                    icon: Icons.message_rounded,
-                    title: 'SMS',
-                    subtitle: 'Envoyer par message',
-                    color: AppColors.primary,
-                    onTap: () {
-                      Navigator.pop(context);
-                      _shareViaSMS();
-                    },
-                  ),
-                  SizedBox(height: AppTheme.spacingSm),
-                  _buildShareOption(
-                    icon: Icons.email_rounded,
-                    title: 'Email',
-                    subtitle: 'Envoyer par email',
-                    color: AppColors.sky,
-                    onTap: () {
-                      Navigator.pop(context);
-                      _shareViaEmail();
-                    },
-                  ),
-                  SizedBox(height: AppTheme.spacingSm),
-                  _buildShareOption(
-                    icon: Icons.more_horiz_rounded,
-                    title: 'Autre',
-                    subtitle: 'Plus d\'options',
-                    color: AppColors.textSecondary,
-                    onTap: () {
-                      Navigator.pop(context);
-                      _shareViaOther();
-                    },
-                  ),
-                ],
-              ),
-              
-              SizedBox(height: AppTheme.spacingLg),
-              AnimatedButton(
-                text: 'Annuler',
-                onPressed: () => Navigator.pop(context),
-                backgroundColor: AppColors.textSecondary,
-                width: double.infinity,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildShareOption({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.all(AppTheme.spacingMd),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          border: Border.all(color: color.withOpacity(0.3)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: EdgeInsets.all(AppTheme.spacingXs),
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.2),
-                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-              ),
-              child: Icon(icon, color: color, size: 20),
-            ),
-            SizedBox(width: AppTheme.spacingMd),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.arrow_forward_ios_rounded, size: 16, color: AppColors.textSecondary),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _shareViaSMS() {
-    final message = '''
-QR Code - ${widget.request.type == 'withdrawal' ? 'Retrait' : 'Dépôt'} de ${widget.request.finalAmount.toStringAsFixed(0)} FCFA
-
-Merchant: ${widget.request.merchantName}
-Localisation: ${widget.request.merchantLocation}
-${widget.request.pickupDate != null ? 'Récupération: ${_formatPickupDateTime(widget.request.pickupDate!)}' : ''}
-
-Code QR: ${widget.request.qrCode}
-
-⚠️ Ce code est à usage unique et sécurisé.
-    '''.trim();
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Application SMS ouverte avec le QR code'),
-        backgroundColor: AppColors.primary,
-      ),
-    );
-  }
-
-  void _shareViaEmail() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Application Email ouverte avec le QR code'),
-        backgroundColor: AppColors.sky,
-      ),
-    );
-  }
-
-  void _shareViaOther() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Options de partage système ouvertes'),
-        backgroundColor: AppColors.emerald,
-      ),
-    );
   }
 }

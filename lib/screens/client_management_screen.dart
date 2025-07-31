@@ -1,12 +1,13 @@
 
 import 'package:cash_management_app/models/data_model.dart';
+import 'package:cash_management_app/providers/auth_provider.dart';
 import 'package:cash_management_app/screens/client_details_screen.dart';
 import 'package:cash_management_app/utils/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../providers/app_providers.dart';
-import '../widgets/glass_card.dart';
+
 import '../widgets/animated_button.dart';
+import '../widgets/glass_card.dart';
 
 
 
@@ -32,36 +33,53 @@ void dispose() {
 _searchController.dispose();
 super.dispose();
 }
+
+
 Future<void> _loadClients() async {
-setState(() {
-_isLoading = true;
-});
-try {
-  final authProvider = context.read<AuthProvider>();
-  final databaseService = authProvider.databaseService;
+  setState(() {
+    _isLoading = true;
+  });
   
-  // Utiliser rpc pour obtenir les clients de la zone
-  final response = await databaseService.client.rpc(
-    'get_clients_in_location',
-    params: {'location_param': widget.merchant.location},
-  );
-
-  _allClients = (response as List)
-      .map((data) => User.fromJson(data))
-      .where((user) => !user.isTrustedCompany)
-      .toList();
-
-  setState(() {
-    _isLoading = false;
-  });
-} catch (e) {
-  print('Erreur chargement clients: $e');
-  setState(() {
-    _isLoading = false;
-  });
-  _showErrorSnackBar('Erreur lors du chargement des clients');
+  try {
+    final authProvider = context.read<AuthProvider>();
+    final databaseService = await authProvider.databaseService;
+    
+    print('🔍 Chargement des clients...');
+    
+    // Version simple et robuste
+    final response = await databaseService.client
+        .from('users')
+        .select()
+        .eq('is_trusted_company', false)
+        .eq('is_active', true)
+        .order('name', ascending: true);
+    
+    _allClients = [];
+    for (final data in response) {
+      try {
+        final user = User.fromJson(data);
+        _allClients.add(user);
+      } catch (e) {
+        print('⚠️ Erreur parsing client: $e');
+      }
+    }
+    
+    print('✅ ${_allClients.length} clients chargés');
+    
+    setState(() {
+      _isLoading = false;
+    });
+    
+  } catch (e) {
+    print('❌ Erreur: $e');
+    setState(() {
+      _isLoading = false;
+    });
+    _showErrorSnackBar('Erreur: ${e.toString()}');
+  }
 }
-}
+
+
 @override
 Widget build(BuildContext context) {
 final filteredClients = _getFilteredClients(_allClients);

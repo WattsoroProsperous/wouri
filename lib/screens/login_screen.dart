@@ -1,9 +1,13 @@
-import 'package:cash_management_app/utils/app_theme.dart';
-import 'package:cash_management_app/widgets/animated_button.dart';
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'dart:async'; // ⭐ AJOUT : Pour Timer
 
-import '../providers/app_providers.dart';
+import 'package:cash_management_app/providers/auth_provider.dart';
+import 'package:cash_management_app/utils/app_theme.dart';
+import 'package:cash_management_app/utils/phone_utils.dart';
+import 'package:cash_management_app/widgets/animated_button.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -16,16 +20,16 @@ class _LoginScreenState extends State<LoginScreen>
     with TickerProviderStateMixin {
   
   // Controllers pour la connexion
-  final _loginEmailController = TextEditingController();
+  final _loginPhoneController = TextEditingController();
   final _loginPasswordController = TextEditingController();
   
   // Controllers pour l'inscription
-  final _signupEmailController = TextEditingController();
+  final _signupPhoneController = TextEditingController();
   final _signupPasswordController = TextEditingController();
   final _signupConfirmPasswordController = TextEditingController();
   final _signupNameController = TextEditingController();
   final _signupLocationController = TextEditingController();
-  final _signupPhoneController = TextEditingController();
+  final _signupEmailController = TextEditingController(); // Optionnel
   
   late AnimationController _animationController;
   late AnimationController _switchController;
@@ -37,6 +41,15 @@ class _LoginScreenState extends State<LoginScreen>
   bool _isUserAccount = true; // true = utilisateur, false = marchand
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
+  
+  // ⭐ NOUVEAU : Sélection de pays
+  String _selectedCountryCode = '+225'; // Côte d'Ivoire par défaut
+  bool _showCountrySelector = false;
+  bool _isCheckingService = false;
+
+  // ⭐ CORRECTION : Timer pour nettoyer les opérations async
+  Timer? _retryTimer;
+  bool _isDisposed = false; // ⭐ CORRECTION : Flag pour éviter setState après dispose
 
   @override
   void initState() {
@@ -78,22 +91,35 @@ class _LoginScreenState extends State<LoginScreen>
 
   @override
   void dispose() {
+    // ⭐ CORRECTION : Marquer comme disposed en premier
+    _isDisposed = true;
+    
+    // ⭐ CORRECTION : Annuler le timer de retry
+    _retryTimer?.cancel();
+    
     _animationController.dispose();
     _switchController.dispose();
-    _loginEmailController.dispose();
+    _loginPhoneController.dispose();
     _loginPasswordController.dispose();
-    _signupEmailController.dispose();
+    _signupPhoneController.dispose();
     _signupPasswordController.dispose();
     _signupConfirmPasswordController.dispose();
     _signupNameController.dispose();
     _signupLocationController.dispose();
-    _signupPhoneController.dispose();
+    _signupEmailController.dispose();
     super.dispose();
+  }
+
+  // ⭐ CORRECTION : Méthode helper pour setState sécurisé
+  void _safeSetState(VoidCallback fn) {
+    if (!_isDisposed && mounted) {
+      setState(fn);
+    }
   }
 
   void _switchMode(bool isSignUp) {
     if (_isSignUpMode != isSignUp) {
-      setState(() {
+      _safeSetState(() {
         _isSignUpMode = isSignUp;
       });
       if (isSignUp) {
@@ -107,37 +133,76 @@ class _LoginScreenState extends State<LoginScreen>
   void _login() async {
     final authProvider = context.read<AuthProvider>();
     
-    if (_loginEmailController.text.isEmpty || _loginPasswordController.text.isEmpty) {
+    if (_loginPhoneController.text.isEmpty || _loginPasswordController.text.isEmpty) {
       _showErrorSnackBar('Veuillez remplir tous les champs');
       return;
     }
 
-    authProvider.clearError();
-    
-    final success = await authProvider.signIn(
-      _loginEmailController.text.trim(),
-      _loginPasswordController.text,
+    // Validation avec support sous-région
+    final validation = UserValidatorWestAfrica.validateSignInData(
+      phone: _loginPhoneController.text.trim(),
+      password: _loginPasswordController.text,
+      countryCode: _selectedCountryCode,
     );
 
-    if (!success && authProvider.errorMessage != null) {
-      _showErrorSnackBar(authProvider.errorMessage!);
+    if (!validation.isValid) {
+      _showErrorSnackBar(validation.errors.first);
+      return;
+    }
+
+    // Normaliser le numéro de téléphone
+    final phone = PhoneUtils.normalizePhoneNumber(
+      _loginPhoneController.text.trim(),
+      defaultCountryCode: _selectedCountryCode,
+    );
+
+    authProvider.clearError();
+    
+    // ⭐ CORRECTION : Vérifier disposed avant setState
+    _safeSetState(() => _isCheckingService = true);
+    
+    try {
+      final success = await authProvider.signInWithPhone(phone, _loginPasswordController.text);
+
+      // ⭐ CORRECTION : Vérifier mounted avant continuer
+      if (!mounted || _isDisposed) return;
+
+      if (!success && authProvider.errorMessage != null) {
+        if (_isInitializationError(authProvider.errorMessage!)) {
+          _showInitializationErrorDialog(authProvider.errorMessage!);
+        } else {
+          _showErrorSnackBar(authProvider.errorMessage!);
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        print('❌ Erreur login: $e');
+      }
+      // ⭐ CORRECTION : Vérifier mounted avant afficher erreur
+      if (mounted && !_isDisposed) {
+        _showErrorSnackBar('Une erreur inattendue s\'est produite. Veuillez réessayer.');
+      }
+    } finally {
+      // ⭐ CORRECTION : setState sécurisé
+      _safeSetState(() => _isCheckingService = false);
     }
   }
 
   void _signUp() async {
     final authProvider = context.read<AuthProvider>();
     
-    // Validation des champs
-    if (_signupEmailController.text.isEmpty || 
-        _signupPasswordController.text.isEmpty ||
-        _signupNameController.text.isEmpty ||
-        _signupLocationController.text.isEmpty) {
-      _showErrorSnackBar('Veuillez remplir tous les champs obligatoires');
-      return;
-    }
+    // Validation avec support sous-région
+    final validation = UserValidatorWestAfrica.validateSignUpData(
+      phone: _signupPhoneController.text.trim(),
+      password: _signupPasswordController.text,
+      name: _signupNameController.text.trim(),
+      location: _signupLocationController.text.trim(),
+      email: _signupEmailController.text.trim().isEmpty ? null : _signupEmailController.text.trim(),
+      countryCode: _selectedCountryCode,
+    );
 
-    if (_signupPasswordController.text.length < 6) {
-      _showErrorSnackBar('Le mot de passe doit contenir au moins 6 caractères');
+    if (!validation.isValid) {
+      _showErrorSnackBar(validation.errors.first);
       return;
     }
 
@@ -146,38 +211,191 @@ class _LoginScreenState extends State<LoginScreen>
       return;
     }
 
-    if (!_isValidEmail(_signupEmailController.text)) {
-      _showErrorSnackBar('Format d\'email invalide');
-      return;
-    }
+    // Normaliser le numéro de téléphone
+    final phone = PhoneUtils.normalizePhoneNumber(
+      _signupPhoneController.text.trim(),
+      defaultCountryCode: _selectedCountryCode,
+    );
 
     authProvider.clearError();
     
-    final success = await authProvider.signUp(
-      email: _signupEmailController.text.trim(),
-      password: _signupPasswordController.text,
-      name: _signupNameController.text.trim(),
-      location: _signupLocationController.text.trim(),
-      isTrustedCompany: !_isUserAccount,
-      phone: _signupPhoneController.text.trim().isEmpty ? null : _signupPhoneController.text.trim(),
-    );
-
-    if (success) {
-      _showSuccessSnackBar(
-        _isUserAccount 
-          ? 'Compte utilisateur créé avec succès' 
-          : 'Compte marchand créé avec succès'
+    // ⭐ CORRECTION : setState sécurisé
+    _safeSetState(() => _isCheckingService = true);
+    
+    try {
+      final success = await authProvider.signUpWithPhone(
+        phone: phone,
+        password: _signupPasswordController.text,
+        name: _signupNameController.text.trim(),
+        location: _signupLocationController.text.trim(),
+        isTrustedCompany: !_isUserAccount,
+        email: _signupEmailController.text.trim().isEmpty ? null : _signupEmailController.text.trim(),
       );
-    } else if (authProvider.errorMessage != null) {
-      _showErrorSnackBar(authProvider.errorMessage!);
+
+      // ⭐ CORRECTION : Vérifier mounted avant continuer
+      if (!mounted || _isDisposed) return;
+
+      if (success) {
+        _showSuccessSnackBar(
+          _isUserAccount 
+            ? 'Compte utilisateur créé avec succès' 
+            : 'Compte marchand créé avec succès'
+        );
+      } else if (authProvider.errorMessage != null) {
+        if (_isInitializationError(authProvider.errorMessage!)) {
+          _showInitializationErrorDialog(authProvider.errorMessage!);
+        } else {
+          _showErrorSnackBar(authProvider.errorMessage!);
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        print('❌ Erreur signup: $e');
+      }
+      // ⭐ CORRECTION : Vérifier mounted avant afficher erreur
+      if (mounted && !_isDisposed) {
+        _showErrorSnackBar('Une erreur inattendue s\'est produite. Veuillez réessayer.');
+      }
+    } finally {
+      // ⭐ CORRECTION : setState sécurisé
+      _safeSetState(() => _isCheckingService = false);
     }
   }
 
-  bool _isValidEmail(String email) {
-    return RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email);
+  void _showInitializationErrorDialog(String error) {
+    // ⭐ CORRECTION : Vérifier mounted avant afficher dialog
+    if (!mounted || _isDisposed) return;
+    
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.amber.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                Icons.hourglass_empty,
+                color: AppColors.amber,
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Service en initialisation',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              error,
+              style: const TextStyle(
+                fontSize: 14,
+                color: Color(0xFF4A5568),
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withOpacity(0.05),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.info_outline,
+                    color: AppColors.primary,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Le service se prépare. Cela ne prend généralement que quelques secondes.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF4A5568),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(
+              'Attendre',
+              style: TextStyle(
+                color: Colors.grey[600],
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              // ⭐ CORRECTION : Timer géré et vérification mounted
+              _retryTimer?.cancel(); // Annuler le timer précédent
+              _retryTimer = Timer(const Duration(seconds: 2), () {
+                if (mounted && !_isDisposed) {
+                  if (_isSignUpMode) {
+                    _signUp();
+                  } else {
+                    _login();
+                  }
+                }
+              });
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            child: const Text(
+              'Réessayer',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ⭐ CORRECTION : Vérifier mounted dans les méthodes d'erreur
+  bool _isInitializationError(String error) {
+    return error.contains('Service en cours d\'initialisation') ||
+           error.contains('initialization timeout') ||
+           error.contains('Supabase not initialized') ||
+           error.contains('Service non disponible');
   }
 
   void _showErrorSnackBar(String message) {
+    // ⭐ CORRECTION : Vérifier mounted avant afficher SnackBar
+    if (!mounted || _isDisposed) return;
+    
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
@@ -204,6 +422,9 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   void _showSuccessSnackBar(String message) {
+    // ⭐ CORRECTION : Vérifier mounted avant afficher SnackBar
+    if (!mounted || _isDisposed) return;
+    
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(
@@ -341,6 +562,30 @@ class _LoginScreenState extends State<LoginScreen>
           ),
           textAlign: TextAlign.center,
         ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.primary.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('🌍', style: TextStyle(fontSize: 16)),
+              const SizedBox(width: 6),
+              Text(
+                'Sous-région Ouest Africaine',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -453,10 +698,14 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
+  // LE RESTE DES MÉTHODES UI RESTENT IDENTIQUES - Juste remplacez setState par _safeSetState
+  
   Widget _buildLoginForm(bool isTablet) {
     return Consumer<AuthProvider>(
       key: const ValueKey('login'),
       builder: (context, authProvider, child) {
+        final isLoading = authProvider.isLoading || _isCheckingService;
+        
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -471,7 +720,7 @@ class _LoginScreenState extends State<LoginScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              'Connectez-vous à votre compte',
+              'Connectez-vous avec votre numéro de téléphone',
               style: TextStyle(
                 fontSize: isTablet ? 15 : 14,
                 color: const Color(0xFF718096),
@@ -479,40 +728,86 @@ class _LoginScreenState extends State<LoginScreen>
               ),
             ),
             const SizedBox(height: 32),
-            _buildTextField(
-              controller: _loginEmailController,
-              label: 'Adresse email',
-              icon: Icons.email_outlined,
-              keyboardType: TextInputType.emailAddress,
+            
+            if (_showCountrySelector) ...[
+              _buildCountrySelector(isTablet),
+              const SizedBox(height: 16),
+            ],
+            
+            _buildPhoneFieldWithCountry(
+              controller: _loginPhoneController,
+              label: 'Numéro de téléphone',
               isTablet: isTablet,
+              showCountrySelector: true,
             ),
             const SizedBox(height: 20),
             _buildTextField(
               controller: _loginPasswordController,
               label: 'Mot de passe',
               icon: Icons.lock_outline,
-              obscureText: true,
+              obscureText: _obscurePassword,
               isTablet: isTablet,
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                  color: const Color(0xFF718096),
+                  size: 20,
+                ),
+                onPressed: () => _safeSetState(() => _obscurePassword = !_obscurePassword), // ⭐ CORRECTION
+              ),
             ),
             const SizedBox(height: 32),
+            
             AnimatedButton(
-              text: 'Se connecter',
-              onPressed: authProvider.isLoading ? null : _login,
-              isLoading: authProvider.isLoading,
+              text: _isCheckingService 
+                ? 'Vérification du service...' 
+                : 'Se connecter',
+              onPressed: isLoading ? null : _login,
+              isLoading: isLoading,
               width: double.infinity,
               height: isTablet ? 56 : 52,
               backgroundColor: AppColors.primary,
             ),
+            
+            if (_isCheckingService)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Préparation du service sécurisé...',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           ],
         );
       },
     );
   }
 
+  // ⭐ CORRECTION : Remplacer tous les autres setState par _safeSetState dans les méthodes UI
   Widget _buildSignUpForm(bool isTablet) {
     return Consumer<AuthProvider>(
       key: const ValueKey('signup'),
       builder: (context, authProvider, child) {
+        final isLoading = authProvider.isLoading || _isCheckingService;
+        
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -535,16 +830,21 @@ class _LoginScreenState extends State<LoginScreen>
               ),
             ),
             const SizedBox(height: 32),
+            
             _buildAccountTypeSelector(isTablet),
             const SizedBox(height: 24),
-            _buildTextField(
-              controller: _signupEmailController,
-              label: 'Adresse email *',
-              icon: Icons.email_outlined,
-              keyboardType: TextInputType.emailAddress,
+            
+            _buildCountrySelector(isTablet),
+            const SizedBox(height: 16),
+            
+            _buildPhoneFieldWithCountry(
+              controller: _signupPhoneController,
+              label: 'Numéro de téléphone *',
               isTablet: isTablet,
+              showCountrySelector: false,
             ),
             const SizedBox(height: 16),
+            
             _buildTextField(
               controller: _signupNameController,
               label: 'Nom complet *',
@@ -552,6 +852,7 @@ class _LoginScreenState extends State<LoginScreen>
               isTablet: isTablet,
             ),
             const SizedBox(height: 16),
+            
             _buildTextField(
               controller: _signupLocationController,
               label: 'Localisation *',
@@ -559,14 +860,16 @@ class _LoginScreenState extends State<LoginScreen>
               isTablet: isTablet,
             ),
             const SizedBox(height: 16),
+            
             _buildTextField(
-              controller: _signupPhoneController,
-              label: 'Téléphone',
-              icon: Icons.phone_outlined,
-              keyboardType: TextInputType.phone,
+              controller: _signupEmailController,
+              label: 'Email (optionnel)',
+              icon: Icons.email_outlined,
+              keyboardType: TextInputType.emailAddress,
               isTablet: isTablet,
             ),
             const SizedBox(height: 16),
+            
             _buildTextField(
               controller: _signupPasswordController,
               label: 'Mot de passe *',
@@ -579,10 +882,11 @@ class _LoginScreenState extends State<LoginScreen>
                   color: const Color(0xFF718096),
                   size: 20,
                 ),
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                onPressed: () => _safeSetState(() => _obscurePassword = !_obscurePassword), // ⭐ CORRECTION
               ),
             ),
             const SizedBox(height: 16),
+            
             _buildTextField(
               controller: _signupConfirmPasswordController,
               label: 'Confirmer le mot de passe *',
@@ -595,50 +899,291 @@ class _LoginScreenState extends State<LoginScreen>
                   color: const Color(0xFF718096),
                   size: 20,
                 ),
-                onPressed: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
+                onPressed: () => _safeSetState(() => _obscureConfirmPassword = !_obscureConfirmPassword), // ⭐ CORRECTION
               ),
             ),
             const SizedBox(height: 32),
+            
             AnimatedButton(
-              text: _isUserAccount ? 'Créer un compte utilisateur' : 'Créer un compte marchand',
-              onPressed: authProvider.isLoading ? null : _signUp,
-              isLoading: authProvider.isLoading,
+              text: _isCheckingService 
+                ? 'Vérification du service...' 
+                : (_isUserAccount ? 'Créer un compte utilisateur' : 'Créer un compte marchand'),
+              onPressed: isLoading ? null : _signUp,
+              isLoading: isLoading,
               width: double.infinity,
               height: isTablet ? 56 : 52,
               backgroundColor: _isUserAccount ? AppColors.primary : AppColors.amber,
             ),
-            const SizedBox(height: 20),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFAF5FF),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE9D8FD)),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.info_outlined,
-                    size: 18,
-                    color: AppColors.primary,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Les champs marqués d\'un * sont obligatoires',
+            
+            if (_isCheckingService)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          _isUserAccount ? AppColors.primary : AppColors.amber
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Préparation du service sécurisé...',
                       style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.primary,
+                        fontSize: 11,
+                        color: _isUserAccount ? AppColors.primary : AppColors.amber,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            
+            const SizedBox(height: 20),
+            _buildInfoCard(isTablet),
           ],
         );
       },
+    );
+  }
+
+  // ⭐ NOTE : Pour le reste des méthodes UI (_buildCountrySelector, _buildPhoneFieldWithCountry, etc.)
+  // remplacez tous les setState() par _safeSetState() si ils existent.
+  // Par exemple dans _buildCountrySelector :
+  
+  Widget _buildCountrySelector(bool isTablet) {
+    final countries = PhoneUtils.getSupportedCountries();
+    final selectedCountry = countries.firstWhere(
+      (c) => c.code == _selectedCountryCode,
+      orElse: () => countries.first,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Pays',
+          style: TextStyle(
+            fontSize: isTablet ? 14 : 13,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFF2D3748),
+            letterSpacing: 0.1,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.02),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+          child: DropdownButton<String>(
+            value: _selectedCountryCode,
+            isExpanded: true,
+            underline: Container(),
+            items: countries.map((country) {
+              return DropdownMenuItem<String>(
+                value: country.code,
+                child: Row(
+                  children: [
+                    Text(country.flag, style: const TextStyle(fontSize: 20)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            country.countryName,
+                            style: TextStyle(
+                              fontSize: isTablet ? 14 : 13,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF2D3748),
+                            ),
+                          ),
+                          Text(
+                            '${country.code} • ${country.lengthDescription}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: const Color(0xFF718096),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+            onChanged: (value) {
+              if (value != null) {
+                _safeSetState(() { // ⭐ CORRECTION
+                  _selectedCountryCode = value;
+                });
+              }
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhoneFieldWithCountry({
+    required TextEditingController controller,
+    required String label,
+    required bool isTablet,
+    bool showCountrySelector = false,
+  }) {
+    final selectedCountry = PhoneUtils.getSupportedCountries()
+        .firstWhere((c) => c.code == _selectedCountryCode);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: isTablet ? 14 : 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF2D3748),
+                letterSpacing: 0.1,
+              ),
+            ),
+            if (showCountrySelector) ...[
+              const Spacer(),
+              GestureDetector(
+                onTap: () => _safeSetState(() => _showCountrySelector = !_showCountrySelector), // ⭐ CORRECTION
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(selectedCountry.flag, style: const TextStyle(fontSize: 14)),
+                      const SizedBox(width: 4),
+                      Icon(
+                        _showCountrySelector ? Icons.expand_less : Icons.expand_more,
+                        color: AppColors.primary,
+                        size: 16,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.02),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+          child: TextField(
+            controller: controller,
+            keyboardType: TextInputType.phone,
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9+\-\s]')),
+            ],
+            style: TextStyle(
+              fontSize: isTablet ? 15 : 14,
+              color: const Color(0xFF1A202C),
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.2,
+            ),
+            decoration: InputDecoration(
+              prefixIcon: Container(
+                margin: const EdgeInsets.only(left: 4, right: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.phone_outlined,
+                      color: const Color(0xFF718096),
+                      size: isTablet ? 20 : 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF7FAFC),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(selectedCountry.flag, style: const TextStyle(fontSize: 14)),
+                          const SizedBox(width: 4),
+                          Text(
+                            selectedCountry.code,
+                            style: TextStyle(
+                              fontSize: isTablet ? 12 : 11,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF2D3748),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              hintText: selectedCountry.example,
+              hintStyle: TextStyle(
+                color: const Color(0xFF718096).withOpacity(0.6),
+                fontSize: isTablet ? 15 : 14,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: AppColors.primary, width: 2),
+              ),
+              errorBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE53E3E)),
+              ),
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: isTablet ? 18 : 16,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -664,7 +1209,7 @@ class _LoginScreenState extends State<LoginScreen>
                 'Effectuer des retraits et dépôts',
                 Icons.person_outline,
                 _isUserAccount,
-                () => setState(() => _isUserAccount = true),
+                () => _safeSetState(() => _isUserAccount = true), // ⭐ CORRECTION
                 isTablet,
               ),
             ),
@@ -675,7 +1220,7 @@ class _LoginScreenState extends State<LoginScreen>
                 'Accepter les demandes de cash',
                 Icons.business_outlined,
                 !_isUserAccount,
-                () => setState(() => _isUserAccount = false),
+                () => _safeSetState(() => _isUserAccount = false), // ⭐ CORRECTION
                 isTablet,
               ),
             ),
@@ -846,6 +1391,57 @@ class _LoginScreenState extends State<LoginScreen>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildInfoCard(bool isTablet) {
+    final selectedCountry = PhoneUtils.getSupportedCountries()
+        .firstWhere((c) => c.code == _selectedCountryCode);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAF5FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE9D8FD)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.info_outlined,
+                size: 18,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Informations importantes',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '• Les champs marqués d\'un * sont obligatoires\n'
+            '• Format accepté pour ${selectedCountry.countryName}: ${selectedCountry.code} ${selectedCountry.example}\n'
+            '• Support de 15 pays de la sous-région ouest africaine',
+            style: TextStyle(
+              fontSize: 11,
+              color: AppColors.primary.withOpacity(0.8),
+              fontWeight: FontWeight.w400,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

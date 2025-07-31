@@ -8,6 +8,7 @@ class AppColors {
   static const Color success = Color(0xFF4ECDC4);
   static const Color warning = Color(0xFFFFE66D);
   static const Color error = Color(0xFFFF6B6B);
+   static const Color info = Color.fromARGB(255, 52, 144, 150);
   
   static const Color background = Color(0xFFF8FAFC);
   static const Color surface = Color(0xFFFFFFFF);
