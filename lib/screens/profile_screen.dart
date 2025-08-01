@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cash_management_app/models/data_model.dart';
 import 'package:cash_management_app/providers/auth_provider.dart';
 import 'package:cash_management_app/services/database_service.dart';
@@ -5,14 +7,14 @@ import 'package:cash_management_app/utils/app_theme.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../providers/app_providers.dart';
-import '../widgets/glass_card.dart';
+
 import '../widgets/animated_button.dart';
+import '../widgets/glass_card.dart';
 
 class ProfileScreen extends StatefulWidget {
   final User user;
   const ProfileScreen({super.key, required this.user});
-  
+
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -22,7 +24,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final isTablet = size.width > 600;
-    
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -47,13 +49,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _buildProfileHeader(isTablet),
             SizedBox(height: AppTheme.spacingLg),
             _buildAccountInfo(isTablet),
-            
+
             // Section spéciale pour les merchants
             if (widget.user.isTrustedCompany) ...[
               SizedBox(height: AppTheme.spacingLg),
               _buildAdminCodeSection(context, isTablet),
             ],
-            
+
             SizedBox(height: AppTheme.spacingLg),
             _buildLogoutButton(isTablet),
           ],
@@ -70,9 +72,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             width: isTablet ? 100 : 80,
             height: isTablet ? 100 : 80,
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [AppColors.primary, AppColors.primaryDark],
-              ),
+              gradient: LinearGradient(colors: [AppColors.primary, AppColors.primaryDark]),
               borderRadius: BorderRadius.circular(AppTheme.radiusXl),
               boxShadow: AppTheme.shadowMd,
             ),
@@ -85,29 +85,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SizedBox(height: AppTheme.spacingMd),
           Text(
             widget.user.name,
-            style: TextStyle(
-              fontSize: isTablet ? 24 : 20,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
+            style: TextStyle(fontSize: isTablet ? 24 : 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
             textAlign: TextAlign.center,
           ),
           SizedBox(height: AppTheme.spacingXs),
           Text(
             widget.user.isTrustedCompany ? '🏢 Merchant Certifié' : '👤 Utilisateur',
-            style: TextStyle(
-              fontSize: 14,
-              color: AppColors.primary,
-              fontWeight: FontWeight.w600,
-            ),
+            style: TextStyle(fontSize: 14, color: AppColors.primary, fontWeight: FontWeight.w600),
           ),
           SizedBox(height: AppTheme.spacingSm),
           Text(
             widget.user.email ?? 'Non définie',
-            style: TextStyle(
-              fontSize: 16,
-              color: AppColors.textSecondary,
-            ),
+            style: TextStyle(fontSize: 16, color: AppColors.textSecondary),
             textAlign: TextAlign.center,
           ),
         ],
@@ -122,11 +111,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         children: [
           Text(
             'Informations du compte',
-            style: TextStyle(
-              fontSize: isTablet ? 20 : 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
+            style: TextStyle(fontSize: isTablet ? 20 : 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
           ),
           SizedBox(height: AppTheme.spacingMd),
           _buildInfoRow('Numéro de compte', widget.user.accountNumber, isMonospace: true),
@@ -184,11 +169,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     SizedBox(width: AppTheme.spacingXs),
                     Text(
                       'Code requis pour valider les retraits',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                        fontWeight: FontWeight.w500,
-                      ),
+                      style: TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w500),
                     ),
                   ],
                 ),
@@ -196,18 +177,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Code actuel:',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
+                    Text('Code actuel:', style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
                     Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: AppTheme.spacingXs,
-                        vertical: AppTheme.spacing2xs,
-                      ),
+                      padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingXs, vertical: AppTheme.spacing2xs),
                       decoration: BoxDecoration(
                         color: AppColors.warning.withOpacity(0.1),
                         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
@@ -240,6 +212,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  // ⭐ MÉTHODE DE DÉCONNEXION SIMPLIFIÉE (backup)
   Widget _buildLogoutButton(bool isTablet) {
     return Consumer<AuthProvider>(
       builder: (context, authProvider, child) {
@@ -261,13 +234,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              color: AppColors.textSecondary,
-            ),
-          ),
+          Text(label, style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
           Flexible(
             child: Text(
               value,
@@ -293,7 +260,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final currentCodeController = TextEditingController();
     final newCodeController = TextEditingController();
     final confirmCodeController = TextEditingController();
-    
+
     showDialog(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -317,14 +284,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 SizedBox(height: AppTheme.spacingMd),
                 Text(
                   'Modifier le Code Admin',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
                 ),
                 SizedBox(height: AppTheme.spacingLg),
-                
+
                 // Code actuel
                 TextField(
                   controller: currentCodeController,
@@ -334,16 +297,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   decoration: InputDecoration(
                     labelText: 'Code actuel',
                     prefixIcon: Icon(Icons.lock_outline, color: AppColors.warning),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    ),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusLg)),
                     filled: true,
                     fillColor: AppColors.surfaceVariant,
                     counterText: '',
                   ),
                 ),
                 SizedBox(height: AppTheme.spacingMd),
-                
+
                 // Nouveau code
                 TextField(
                   controller: newCodeController,
@@ -353,16 +314,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   decoration: InputDecoration(
                     labelText: 'Nouveau code (4 chiffres)',
                     prefixIcon: Icon(Icons.lock, color: AppColors.success),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    ),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusLg)),
                     filled: true,
                     fillColor: AppColors.surfaceVariant,
                     counterText: '',
                   ),
                 ),
                 SizedBox(height: AppTheme.spacingMd),
-                
+
                 // Confirmation
                 TextField(
                   controller: confirmCodeController,
@@ -372,16 +331,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   decoration: InputDecoration(
                     labelText: 'Confirmer le nouveau code',
                     prefixIcon: Icon(Icons.lock, color: AppColors.success),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    ),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusLg)),
                     filled: true,
                     fillColor: AppColors.surfaceVariant,
                     counterText: '',
                   ),
                 ),
                 SizedBox(height: AppTheme.spacingXl),
-                
+
                 Row(
                   children: [
                     Expanded(
@@ -438,19 +395,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _showErrorSnackBar('Veuillez remplir tous les champs');
         return;
       }
-      
+
       if (newCode != confirmCode) {
         _showErrorSnackBar('Les nouveaux codes ne correspondent pas');
         return;
       }
-      
+
       if (newCode.length != 4 || !RegExp(r'^[0-9]+$').hasMatch(newCode)) {
         _showErrorSnackBar('Le nouveau code doit contenir exactement 4 chiffres');
         return;
       }
 
       final authProvider = context.read<AuthProvider>();
-      
+
       // ⭐ CORRECTION : Récupérer le service de manière asynchrone
       DatabaseService? databaseService;
       try {
@@ -462,7 +419,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _showErrorSnackBar('Service non disponible. Veuillez patienter et réessayer.');
         return;
       }
-      
+
       // Vérifier le code actuel
       String? correctCurrentCode;
       try {
@@ -474,12 +431,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _showErrorSnackBar('Erreur lors de la vérification du code actuel');
         return;
       }
-      
+
       if (currentCode != correctCurrentCode) {
         _showErrorSnackBar('Code actuel incorrect');
         return;
       }
-      
+
       // Mettre à jour le code
       bool success = false;
       try {
@@ -491,15 +448,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _showErrorSnackBar('Erreur lors de la mise à jour du code');
         return;
       }
-      
+
       if (success) {
         // Nettoyer les controllers
         currentController.dispose();
         newController.dispose();
         confirmController.dispose();
-        
+
         Navigator.pop(context);
-        
+
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
@@ -527,9 +484,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  // ⭐ MÉTHODE DE DÉCONNEXION CORRIGÉE
   void _showLogoutDialog(BuildContext context) {
     showDialog(
       context: context,
+      // ⭐ AJOUT : Empêcher la fermeture accidentelle pendant la déconnexion
+      barrierDismissible: false,
       builder: (context) => Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
         backgroundColor: AppColors.surface,
@@ -542,11 +502,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               SizedBox(height: AppTheme.spacingMd),
               Text(
                 'Se déconnecter',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
                 textAlign: TextAlign.center,
               ),
               SizedBox(height: AppTheme.spacingXs),
@@ -559,10 +515,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: AnimatedButton(
-                      text: 'Annuler',
-                      onPressed: () => Navigator.pop(context),
-                      backgroundColor: AppColors.textSecondary,
+                    child: Consumer<AuthProvider>(
+                      builder: (context, authProvider, child) {
+                        return AnimatedButton(
+                          text: 'Annuler',
+                          onPressed: authProvider.isLoading ? null : () => Navigator.pop(context),
+                          backgroundColor: AppColors.textSecondary,
+                        );
+                      },
                     ),
                   ),
                   SizedBox(width: AppTheme.spacingMd),
@@ -571,15 +531,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       builder: (context, authProvider, child) {
                         return AnimatedButton(
                           text: 'Déconnexion',
-                          onPressed: () async {
-                            await authProvider.signOut();
-                            if (context.mounted) {
-                              Navigator.of(context).pushNamedAndRemoveUntil(
-                                '/login',
-                                (route) => false,
-                              );
-                            }
-                          },
+                          onPressed: authProvider.isLoading ? null : () => _performLogout(context),
                           backgroundColor: AppColors.error,
                           isLoading: authProvider.isLoading,
                         );
@@ -594,6 +546,166 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
+// ⭐ NOUVELLE MÉTHODE : Gestion sécurisée de la déconnexion
+  Future<void> _performLogout(BuildContext context) async {
+    final authProvider = context.read<AuthProvider>();
+    
+    try {
+      if (kDebugMode) {
+        print('🚪 Début du processus de déconnexion...');
+      }
+
+      // ⭐ ÉTAPE 1 : Fermer le dialog immédiatement
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
+
+      // ⭐ ÉTAPE 2 : Afficher un indicateur de chargement global
+      if (context.mounted) {
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => WillPopScope(
+            onWillPop: () async => false, // Empêcher la fermeture
+            child: Dialog(
+              backgroundColor: Colors.transparent,
+              child: Container(
+                padding: EdgeInsets.all(AppTheme.spacingXl),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(
+                      valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+                    ),
+                    SizedBox(height: AppTheme.spacingMd),
+                    Text(
+                      'Déconnexion en cours...',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      // ⭐ ÉTAPE 3 : Déconnexion avec timeout
+      bool logoutSuccess = false;
+      try {
+        await authProvider.signOut().timeout(Duration(seconds: 10));
+        logoutSuccess = true;
+        if (kDebugMode) {
+          print('✅ Déconnexion AuthProvider réussie');
+        }
+      } catch (e) {
+        if (kDebugMode) {
+          print('⚠️ Erreur déconnexion normale, tentative de déconnexion forcée: $e');
+        }
+        
+        // ⭐ FALLBACK : Déconnexion forcée si la normale échoue
+        authProvider.forceSignOut(); // Méthode qu'on a ajoutée à AuthProvider
+        logoutSuccess = true;
+      }
+
+      // ⭐ ÉTAPE 4 : Navigation sécurisée
+      if (context.mounted && logoutSuccess) {
+        // Fermer le dialog de loading
+        if (Navigator.canPop(context)) {
+          Navigator.pop(context);
+        }
+        
+        // Attendre un peu pour que l'UI se stabilise
+        await Future.delayed(Duration(milliseconds: 100));
+        
+        if (context.mounted) {
+          // Navigation avec nettoyage complet de la pile
+          Navigator.of(context).pushNamedAndRemoveUntil(
+            '/login', 
+            (route) => false,
+          );
+          
+          if (kDebugMode) {
+            print('✅ Navigation vers login réussie');
+          }
+        }
+      }
+
+    } catch (e) {
+      if (kDebugMode) {
+        print('❌ Erreur critique lors de la déconnexion: $e');
+      }
+      
+      // ⭐ GESTION D'ERREUR ULTIME : Navigation forcée même en cas d'erreur
+      if (context.mounted) {
+        // Fermer tous les dialogs possibles
+        while (Navigator.canPop(context)) {
+          Navigator.pop(context);
+        }
+        
+        // Forcer la déconnexion et la navigation
+        authProvider.forceSignOut();
+        
+        // Navigation d'urgence
+        Navigator.of(context).pushNamedAndRemoveUntil(
+          '/login',
+          (route) => false,
+        );
+        
+        // Afficher un message d'erreur
+        Future.delayed(Duration(milliseconds: 500), () {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Déconnexion terminée avec des erreurs'),
+                backgroundColor: AppColors.warning,
+              ),
+            );
+          }
+        });
+      }
+    }
+  }
+
+// ⭐ NOUVELLE MÉTHODE : Déconnexion forcée spécifique aux marchands
+Future<void> _forceLogoutForMerchant(AuthProvider authProvider) async {
+  if (kDebugMode) {
+    print('🔧 Déconnexion forcée pour marchand');
+  }
+  
+  try {
+    // Essayer d'accéder au DatabaseService et le nettoyer si possible
+    try {
+      final dbService = await authProvider.databaseService;
+      // Nettoyer les connexions spécifiques aux marchands si nécessaire
+      if (kDebugMode) {
+        print('🗄️ Service base de données accessible pour nettoyage');
+      }
+    } catch (dbError) {
+      if (kDebugMode) {
+        print('⚠️ Impossible d\'accéder au DatabaseService: $dbError');
+      }
+    }
+    
+    // Forcer la réinitialisation de l'état d'authentification
+    // Note: Cette partie dépend de l'implémentation interne d'AuthProvider
+    // Il faudrait ajouter une méthode forceReset() dans AuthProvider
+    
+  } catch (e) {
+    if (kDebugMode) {
+      print('❌ Erreur déconnexion forcée: $e');
+    }
+    rethrow;
+  }
+}
 
   void _showErrorSnackBar(String message) {
     ScaffoldMessenger.of(context).showSnackBar(

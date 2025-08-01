@@ -340,36 +340,119 @@ class AuthProvider with ChangeNotifier {
     }
   }
 
+ // ⭐ MÉTHODE SIGNOUT CORRIGÉE POUR ÉVITER LES PLANTAGES
   Future<void> signOut() async {
+    if (_isLoading) {
+      if (kDebugMode) {
+        print('⚠️ SignOut déjà en cours, ignoré');
+      }
+      return; // Éviter les déconnexions multiples simultanées
+    }
+
     _setLoading(true);
 
     try {
-      // Arrêter la surveillance de session
+      if (kDebugMode) {
+        print('👋 Début de la déconnexion...');
+      }
+
+      // ⭐ ÉTAPE 1 : Arrêter immédiatement la surveillance de session
       _stopSessionWatcher();
       
-      if (_authService != null) {
-        final authSvc = await authService;
-        await authSvc.signOut();
-      }
-      
+      // ⭐ ÉTAPE 2 : Nettoyer l'état local en premier
+      final tempUser = _currentUser?.name; // Pour le log
       _currentUser = null;
       _currentSession = null;
       _clearError();
       
-      if (kDebugMode) {
-        print('👋 Déconnexion réussie');
+      // ⭐ ÉTAPE 3 : Notifier immédiatement les listeners du changement d'état
+      notifyListeners();
+      
+      // ⭐ ÉTAPE 4 : Déconnexion du service avec timeout
+      if (_authService != null) {
+        try {
+          final authSvc = await authService.timeout(Duration(seconds: 5));
+          await authSvc.signOut().timeout(Duration(seconds: 5));
+          if (kDebugMode) {
+            print('✅ Service auth déconnecté');
+          }
+        } catch (e) {
+          if (kDebugMode) {
+            print('⚠️ Erreur déconnexion service (ignorée): $e');
+          }
+          // On continue même si le service échoue
+        }
       }
+      
+      // ⭐ ÉTAPE 5 : Nettoyer les services
+      _authService?.dispose();
+      _authService = null;
+      _databaseService = null;
+      
+      if (kDebugMode) {
+        print('✅ Déconnexion réussie${tempUser != null ? ' pour $tempUser' : ''}');
+      }
+      
     } catch (e) {
       if (kDebugMode) {
         print('❌ Erreur signOut: $e');
       }
-      _setError(_getReadableError(e.toString()));
+      
+      // ⭐ IMPORTANT : Même en cas d'erreur, on force la déconnexion locale
+      _currentUser = null;
+      _currentSession = null;
+      _clearError();
+      
+      // Ne pas définir d'erreur pour la déconnexion, on veut que ça marche toujours
+      if (kDebugMode) {
+        print('🔄 Déconnexion forcée malgré l\'erreur');
+      }
     }
 
+    // ⭐ ÉTAPE 6 : Finaliser avec l'état correct
     _setLoading(false);
+    
+    // ⭐ ÉTAPE 7 : Notifier une dernière fois pour s'assurer que l'UI est mise à jour
     notifyListeners();
+    
+    if (kDebugMode) {
+      print('✅ Processus de déconnexion terminé');
+    }
   }
 
+// ⭐ NOUVELLE MÉTHODE : Déconnexion forcée (pour les cas d'urgence)
+  void forceSignOut() {
+    if (kDebugMode) {
+      print('🚨 Déconnexion forcée demandée');
+    }
+    
+    // Arrêter immédiatement tous les processus
+    _stopSessionWatcher();
+    _isLoading = false;
+    _currentUser = null;
+    _currentSession = null;
+    _errorMessage = null;
+    
+    // Nettoyer les services sans attendre
+    try {
+      _authService?.dispose();
+    } catch (e) {
+      if (kDebugMode) {
+        print('⚠️ Erreur disposal authService: $e');
+      }
+    }
+    
+    _authService = null;
+    _databaseService = null;
+    
+    // Notifier immédiatement
+    notifyListeners();
+    
+    if (kDebugMode) {
+      print('✅ Déconnexion forcée terminée');
+    }
+  }
+  
   Future<void> checkAuthStatus() async {
     _setLoading(true);
     _clearError();
@@ -495,11 +578,14 @@ class AuthProvider with ChangeNotifier {
     }
   }
 
+ // ⭐ MÉTHODE AMÉLIORÉE : Gestion sécurisée des timers
   void _stopSessionWatcher() {
-    _sessionWatcher?.cancel();
-    _sessionWatcher = null;
-    if (kDebugMode) {
-      print('⏹️ Surveillance de session arrêtée');
+    if (_sessionWatcher != null) {
+      _sessionWatcher!.cancel();
+      _sessionWatcher = null;
+      if (kDebugMode) {
+        print('⏹️ Surveillance de session arrêtée');
+      }
     }
   }
 
@@ -611,9 +697,31 @@ class AuthProvider with ChangeNotifier {
   // =====================================================
 
   @override
-  void dispose() {
+ void dispose() {
+    if (kDebugMode) {
+      print('🧹 Nettoyage AuthProvider...');
+    }
+    
+    // Arrêter tous les processus
     _stopSessionWatcher();
-    _authService?.dispose();
+    
+    // Nettoyer les services
+    try {
+      _authService?.dispose();
+    } catch (e) {
+      if (kDebugMode) {
+        print('⚠️ Erreur disposal dans dispose: $e');
+      }
+    }
+    
+    _authService = null;
+    _databaseService = null;
+    
     super.dispose();
+    
+    if (kDebugMode) {
+      print('✅ AuthProvider nettoyé');
+    }
   }
+
 }

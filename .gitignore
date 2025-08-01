@@ -51,3 +51,4 @@ app.*.map.json
 !.env.example
 !.env.local.example
 lib/config/supabase_config.dart
+

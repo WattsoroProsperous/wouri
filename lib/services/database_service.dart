@@ -336,36 +336,6 @@ Future<bool> updateUserProfile({
     }, operationName: 'getUserByAccountNumber');
   }
 
-  Future<User?> findBestMerchantForRequest(String userLocation, double amount, String requestType) async {
-    return await _safeSupabaseOperation<User?>(() async {
-      final response = await client.rpc(
-        'find_best_merchant_for_request',    
-        params: {
-          'user_location_param': userLocation,
-          'amount_param': amount,
-          'request_type_param': requestType,
-        },
-      );
-
-      if (response.isNotEmpty) {
-        final data = response[0];
-        return User(
-          id: _uuid.v4(),
-          email: '',
-          name: data['name'],
-          accountNumber: data['account_number'],
-          isTrustedCompany: true,
-          balance: (data['balance'] as num).toDouble(),
-          location: data['location'],
-          latitude: (data['latitude'] as num?)?.toDouble(),
-          longitude: (data['longitude'] as num?)?.toDouble(),
-          createdAt: DateTime.now(),
-          updatedAt: DateTime.now(), phone: '',
-        );
-      }
-      return null;
-    }, operationName: 'findBestMerchantForRequest');
-  }
 
   Future<bool> updateUserBalance(String accountNumber, double newBalance) async {
     final result = await _safeSupabaseOperation<bool>(() async {
@@ -593,67 +563,33 @@ Future<bool> updateUserProfile({
   // =====================================================
   // GESTION DES PAIEMENTS TIERS
   // =====================================================
+/// Méthodes mises à jour pour addThirdPartyPaymentRequest et addBankTransferRequest
+Future<bool> addThirdPartyPaymentRequest(ThirdPartyPaymentRequest request) async {
+  final result = await _safeSupabaseOperation<bool>(() async {
+    // Insérer la demande
+    await client.from('third_party_payment_requests').insert(request.toJson());
 
-  Future<bool> addThirdPartyPaymentRequest(ThirdPartyPaymentRequest request) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      await client.from('third_party_payment_requests').insert(request.toJson());
+    // Créer une transaction dans l'historique (en attente)
+    await _addTransactionToHistory(
+      fromAccount: request.userAccount,
+      toAccount: request.beneficiaryAccount ?? 'EXTERNAL',
+      amount: request.amount,
+      transactionType: 'third_party_payment',
+      description: 'Paiement à ${request.beneficiaryName}: ${request.description}',
+      status: 'pending',
+      referenceId: request.id,
+      referenceType: 'third_party_payment',
+    );
 
-      // Créer une transaction dans l'historique
-      await _addTransactionToHistory(
-        fromAccount: request.userAccount,
-        toAccount: request.beneficiaryAccount ?? 'EXTERNAL',
-        amount: request.amount,
-        transactionType: 'third_party_payment',
-        description: 'Paiement à ${request.beneficiaryName}: ${request.description}',
-        status: 'pending',
-        referenceId: request.id,
-        referenceType: 'third_party_payment',
-      );
+    // Auto-assigner immédiatement
+    await Future.delayed(Duration(milliseconds: 500)); // Petit délai pour éviter les conflits
+    await autoAssignThirdPartyPaymentRequest(request.id);
 
-      return true;
-    }, operationName: 'addThirdPartyPaymentRequest');
+    return true;
+  }, operationName: 'addThirdPartyPaymentRequest');
 
-    return result ?? false;
-  }
-
-  Future<bool> updateThirdPartyPaymentStatus(
-    String requestId,
-    String status, {
-    String? rejectionReason,
-    String? merchantNotes,
-  }) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      final updateData = <String, dynamic>{
-        'status': status,
-        'updated_at': DateTime.now().toIso8601String(),
-      };
-
-      // Gestion des débits/crédits selon le statut
-      if (status == 'processing') {
-        updateData['balance_debited'] = true;
-        updateData['debited_at'] = DateTime.now().toIso8601String();
-        updateData['processing_deadline'] = DateTime.now().add(Duration(days: 3)).toIso8601String();
-      } else if (status == 'rejected' || status == 'cancelled') {
-        updateData['credited_back_at'] = DateTime.now().toIso8601String();
-        if (rejectionReason != null) updateData['rejection_reason'] = rejectionReason;
-      } else if (status == 'completed') {
-        updateData['completed_at'] = DateTime.now().toIso8601String();
-      }
-
-      if (merchantNotes != null) updateData['merchant_notes'] = merchantNotes;
-
-      await client
-          .from('third_party_payment_requests')
-          .update(updateData)
-          .eq('id', requestId);
-
-      // Mettre à jour le statut de la transaction
-      await _updateTransactionStatus(requestId, 'third_party_payment', _mapThirdPartyStatusToTransactionStatus(status));
-      return true;
-    }, operationName: 'updateThirdPartyPaymentStatus');
-
-    return result ?? false;
-  }
+  return result ?? false;
+}
 
   Future<List<ThirdPartyPaymentRequest>> getThirdPartyPaymentRequests({
     String? userAccount,
@@ -681,70 +617,6 @@ Future<bool> updateUserProfile({
   // GESTION DES VIREMENTS BANCAIRES
   // =====================================================
 
-  Future<bool> addBankTransferRequest(BankTransferRequest request) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      await client.from('bank_transfer_requests').insert(request.toJson());
-
-      // Créer une transaction dans l'historique
-      await _addTransactionToHistory(
-        fromAccount: request.userAccount,
-        toAccount: 'BANK_${request.bankName}',
-        amount: request.totalAmount,
-        transactionType: 'bank_transfer',
-        description: 'Virement vers ${request.bankName} - ${request.bankAccountNumber}',
-        status: 'pending',
-        referenceId: request.id,
-        referenceType: 'bank_transfer',
-      );
-
-      return true;
-    }, operationName: 'addBankTransferRequest');
-
-    return result ?? false;
-  }
-
-  Future<bool> updateBankTransferStatus(
-    String requestId,
-    String status, {
-    String? bankReference,
-    String? bankReceiptUrl,
-    String? rejectionReason,
-    String? merchantNotes,
-  }) async {
-    final result = await _safeSupabaseOperation<bool>(() async {
-      final updateData = <String, dynamic>{
-        'status': status,
-        'updated_at': DateTime.now().toIso8601String(),
-      };
-
-      // Gestion des débits/crédits selon le statut
-      if (status == 'processing') {
-        updateData['balance_debited'] = true;
-        updateData['debited_at'] = DateTime.now().toIso8601String();
-        updateData['processing_deadline'] = DateTime.now().add(Duration(days: 3)).toIso8601String();
-      } else if (status == 'rejected' || status == 'cancelled') {
-        updateData['credited_back_at'] = DateTime.now().toIso8601String();
-        if (rejectionReason != null) updateData['rejection_reason'] = rejectionReason;
-      } else if (status == 'completed') {
-        updateData['completed_at'] = DateTime.now().toIso8601String();
-        if (bankReference != null) updateData['bank_reference'] = bankReference;
-        if (bankReceiptUrl != null) updateData['bank_receipt_url'] = bankReceiptUrl;
-      }
-
-      if (merchantNotes != null) updateData['merchant_notes'] = merchantNotes;
-
-      await client
-          .from('bank_transfer_requests')
-          .update(updateData)
-          .eq('id', requestId);
-
-      // Mettre à jour le statut de la transaction
-      await _updateTransactionStatus(requestId, 'bank_transfer', _mapBankTransferStatusToTransactionStatus(status));
-      return true;
-    }, operationName: 'updateBankTransferStatus');
-
-    return result ?? false;
-  }
 
   Future<List<BankTransferRequest>> getBankTransferRequests({
     String? userAccount,
@@ -1273,6 +1145,758 @@ Future<List<CashRequest>?> getAllCashRequests() async {
       print('❌ Erreur getAllCashRequests: $e');
     }
     return null;
+  }
+}
+
+Future<bool?> autoAssignThirdPartyPaymentRequest(String requestId) async {
+  return await _safeSupabaseOperation<bool>(() async {
+    // Récupérer la demande
+    final requestResponse = await client
+        .from('third_party_payment_requests')
+        .select()
+        .eq('id', requestId)
+        .single();
+
+    if (requestResponse == null) return false;
+
+    final request = ThirdPartyPaymentRequest.fromJson(requestResponse);
+
+    // Trouver le meilleur marchand disponible
+    final merchant = await findBestMerchantForRequest(
+      request.userAccount, // Utiliser la localisation du client
+      request.amount,
+      'third_party_payment',
+    );
+
+    if (merchant == null) {
+      print('⚠️ Aucun marchand disponible pour la demande $requestId');
+      return false;
+    }
+
+    // Assigner le marchand
+    await client
+        .from('third_party_payment_requests')
+        .update({
+          'merchant_account': merchant.accountNumber,
+          'merchant_name': merchant.name,
+          'status': 'assigned',
+          'processing_deadline': DateTime.now().add(Duration(days: 3)).toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('id', requestId);
+
+    // Créer une notification pour le marchand
+    await addNotification(AppNotification(
+      id: _uuid.v4(),
+      userAccount: merchant.accountNumber,
+      title: '💰 Nouvelle demande de paiement tiers',
+      message: 'Demande de ${request.amount.toStringAsFixed(0)} FCFA pour ${request.beneficiaryName}',
+      type: 'third_party_payment_assigned',
+      priority: 'normal',
+      relatedId: requestId,
+      relatedType: 'third_party_payment',
+      createdAt: DateTime.now(),
+    ));
+
+    print('✅ Demande de paiement tiers $requestId assignée au marchand ${merchant.name}');
+    return true;
+  }, operationName: 'autoAssignThirdPartyPaymentRequest');
+}
+
+Future<bool?> autoAssignBankTransferRequest(String requestId) async {
+  return await _safeSupabaseOperation<bool>(() async {
+    // Récupérer la demande
+    final requestResponse = await client
+        .from('bank_transfer_requests')
+        .select()
+        .eq('id', requestId)
+        .single();
+
+    if (requestResponse == null) return false;
+
+    final request = BankTransferRequest.fromJson(requestResponse);
+
+    // Trouver le meilleur marchand disponible
+    final merchant = await findBestMerchantForRequest(
+      request.userAccount, // Utiliser la localisation du client
+      request.totalAmount,
+      'bank_transfer',
+    );
+
+    if (merchant == null) {
+      print('⚠️ Aucun marchand disponible pour la demande $requestId');
+      return false;
+    }
+
+    // Assigner le marchand
+    await client
+        .from('bank_transfer_requests')
+        .update({
+          'merchant_account': merchant.accountNumber,
+          'merchant_name': merchant.name,
+          'status': 'assigned',
+          'processing_deadline': DateTime.now().add(Duration(days: 3)).toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('id', requestId);
+
+    // Créer une notification pour le marchand
+    await addNotification(AppNotification(
+      id: _uuid.v4(),
+      userAccount: merchant.accountNumber,
+      title: '🏦 Nouvelle demande de virement bancaire',
+      message: 'Virement de ${request.totalAmount.toStringAsFixed(0)} FCFA vers ${request.bankName}',
+      type: 'bank_transfer_assigned',
+      priority: 'normal',
+      relatedId: requestId,
+      relatedType: 'bank_transfer',
+      createdAt: DateTime.now(),
+    ));
+
+    print('✅ Demande de virement $requestId assignée au marchand ${merchant.name}');
+    return true;
+  }, operationName: 'autoAssignBankTransferRequest');
+}
+
+Future<bool?> debitUserBalanceForProcessing(
+  String userAccount,
+  double amount,
+  String requestId,
+  String requestType,
+) async {
+  return await _safeSupabaseOperation<bool>(() async {
+    // Récupérer l'utilisateur et vérifier son solde
+    final userResponse = await client
+        .from('users')
+        .select('balance')
+        .eq('account_number', userAccount)
+        .single();
+
+    if (userResponse == null) return false;
+
+    final currentBalance = (userResponse['balance'] as num).toDouble();
+    
+    // Vérifier si le solde est suffisant
+    if (currentBalance < amount) {
+      print('❌ Solde insuffisant pour débiter $amount FCFA (solde: $currentBalance FCFA)');
+      return false;
+    }
+
+    // Débiter le compte
+    await client
+        .from('users')
+        .update({
+          'balance': currentBalance - amount,
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('account_number', userAccount);
+
+    // Créer une transaction de débit
+    await _addTransactionToHistory(
+      fromAccount: userAccount,
+      toAccount: 'PROCESSING_$requestType',
+      amount: amount,
+      transactionType: requestType,
+      description: 'Débit pour traitement $requestType (ID: $requestId)',
+      status: 'completed',
+      referenceId: requestId,
+      referenceType: requestType,
+    );
+
+    print('✅ Solde débité: $amount FCFA de $userAccount');
+    return true;
+  }, operationName: 'debitUserBalanceForProcessing');
+}
+
+/// Re-créditer le solde client en cas d'annulation/rejet
+Future<bool?> creditUserBalanceForCancellation(
+  String userAccount,
+  double amount,
+  String requestId,
+  String requestType,
+  String reason,
+) async {
+  return await _safeSupabaseOperation<bool>(() async {
+    // Récupérer le solde actuel
+    final userResponse = await client
+        .from('users')
+        .select('balance')
+        .eq('account_number', userAccount)
+        .single();
+
+    if (userResponse == null) return false;
+
+    final currentBalance = (userResponse['balance'] as num).toDouble();
+
+    // Re-créditer le compte
+    await client
+        .from('users')
+        .update({
+          'balance': currentBalance + amount,
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('account_number', userAccount);
+
+    // Créer une transaction de crédit
+    await _addTransactionToHistory(
+      fromAccount: 'REFUND_$requestType',
+      toAccount: userAccount,
+      amount: amount,
+      transactionType: 'refund',
+      description: 'Remboursement $requestType - $reason (ID: $requestId)',
+      status: 'completed',
+      referenceId: requestId,
+      referenceType: requestType,
+    );
+
+    // Notifier le client
+    await addNotification(AppNotification(
+      id: _uuid.v4(),
+      userAccount: userAccount,
+      title: '💸 Remboursement effectué',
+      message: 'Votre solde a été re-crédité de ${amount.toStringAsFixed(0)} FCFA suite à l\'annulation de votre demande.',
+      type: 'refund',
+      priority: 'high',
+      relatedId: requestId,
+      relatedType: requestType,
+      createdAt: DateTime.now(),
+    ));
+
+    print('✅ Solde re-crédité: $amount FCFA à $userAccount ($reason)');
+    return true;
+  }, operationName: 'creditUserBalanceForCancellation');
+}
+
+/// Fonction améliorée pour trouver le meilleur marchand selon le type de demande
+Future<User?> findBestMerchantForRequest(String userAccount, double amount, String requestType) async {
+  return await _safeSupabaseOperation<User?>(() async {
+    // Récupérer les informations de l'utilisateur
+    final userResponse = await client
+        .from('users')
+        .select('location, latitude, longitude')
+        .eq('account_number', userAccount)
+        .single();
+
+    if (userResponse == null) return null;
+
+    final userLocation = userResponse['location'] as String;
+    final userLat = (userResponse['latitude'] as num?)?.toDouble();
+    final userLng = (userResponse['longitude'] as num?)?.toDouble();
+
+    // 1. Priorité aux marchands de la même localisation avec solde suffisant
+    var merchantQuery = client
+        .from('users')
+        .select()
+        .eq('is_trusted_company', true)
+        .eq('is_active', true)
+        .eq('location', userLocation);
+
+    // Pour les retraits et virements, vérifier le solde
+    if (requestType == 'withdrawal' || requestType == 'bank_transfer') {
+      merchantQuery = merchantQuery.gte('balance', amount);
+    }
+
+    var merchantsResponse = await merchantQuery
+        .order('balance', ascending: false)
+        .limit(1);
+
+    if (merchantsResponse.isNotEmpty) {
+      final merchantData = merchantsResponse[0];
+      return User(
+        id: merchantData['id'],
+        email: merchantData['email'] ?? '',
+        name: merchantData['name'],
+        accountNumber: merchantData['account_number'],
+        isTrustedCompany: true,
+        balance: (merchantData['balance'] as num).toDouble(),
+        location: merchantData['location'],
+        latitude: (merchantData['latitude'] as num?)?.toDouble(),
+        longitude: (merchantData['longitude'] as num?)?.toDouble(),
+        phone: merchantData['phone'] ?? '',
+        createdAt: DateTime.parse(merchantData['created_at']),
+        updatedAt: DateTime.parse(merchantData['updated_at']),
+      );
+    }
+
+    // 2. Si pas trouvé, élargir à tous les marchands disponibles
+    merchantQuery = client
+        .from('users')
+        .select()
+        .eq('is_trusted_company', true)
+        .eq('is_active', true);
+
+    if (requestType == 'withdrawal' || requestType == 'bank_transfer') {
+      merchantQuery = merchantQuery.gte('balance', amount);
+    }
+
+    merchantsResponse = await merchantQuery
+        .order('balance', ascending: false)
+        .limit(1);
+
+    if (merchantsResponse.isNotEmpty) {
+      final merchantData = merchantsResponse[0];
+      return User(
+        id: merchantData['id'],
+        email: merchantData['email'] ?? '',
+        name: merchantData['name'],
+        accountNumber: merchantData['account_number'],
+        isTrustedCompany: true,
+        balance: (merchantData['balance'] as num).toDouble(),
+        location: merchantData['location'],
+        latitude: (merchantData['latitude'] as num?)?.toDouble(),
+        longitude: (merchantData['longitude'] as num?)?.toDouble(),
+        phone: merchantData['phone'] ?? '',
+        createdAt: DateTime.parse(merchantData['created_at']),
+        updatedAt: DateTime.parse(merchantData['updated_at']),
+      );
+    }
+
+    return null;
+  }, operationName: 'findBestMerchantForRequest');
+}
+
+
+Future<bool> addBankTransferRequest(BankTransferRequest request) async {
+  final result = await _safeSupabaseOperation<bool>(() async {
+    // Insérer la demande
+    await client.from('bank_transfer_requests').insert(request.toJson());
+
+    // Créer une transaction dans l'historique (en attente)
+    await _addTransactionToHistory(
+      fromAccount: request.userAccount,
+      toAccount: 'BANK_${request.bankName}',
+      amount: request.totalAmount,
+      transactionType: 'bank_transfer',
+      description: 'Virement vers ${request.bankName} - ${request.bankAccountNumber}',
+      status: 'pending',
+      referenceId: request.id,
+      referenceType: 'bank_transfer',
+    );
+
+    // Auto-assigner immédiatement
+    await Future.delayed(Duration(milliseconds: 500)); // Petit délai pour éviter les conflits
+    await autoAssignBankTransferRequest(request.id);
+
+    return true;
+  }, operationName: 'addBankTransferRequest');
+
+  return result ?? false;
+}
+
+
+
+
+
+
+
+/// Traiter une demande de paiement tiers avec la fonction PostgreSQL
+Future<Map<String, dynamic>?> processThirdPartyPaymentSimple(
+  String requestId,
+  String merchantAccount,
+  String actionType, {
+  String? rejectionReason,
+}) async {
+  return await _safeSupabaseOperation<Map<String, dynamic>?>(() async {
+    print('🔄 Traitement paiement tiers: $requestId, action: $actionType');
+    
+    final result = await client.rpc(
+      'process_third_party_payment_simple',
+      params: {
+        'request_id_param': requestId,
+        'merchant_account_param': merchantAccount,
+        'action_type': actionType,
+      },
+    );
+
+    print('📊 Résultat traitement paiement tiers: $result');
+    
+    if (result != null && result['success'] == true) {
+      // Créer une notification pour le client
+      final clientAccount = result['client_name'] != null ? 
+          await _getUserAccountByName(result['client_name']) : null;
+      
+      if (clientAccount != null) {
+        await _createPaymentNotification(
+          clientAccount,
+          actionType,
+          result,
+          'third_party_payment',
+          rejectionReason,
+        );
+      }
+      
+      return Map<String, dynamic>.from(result);
+    }
+    
+    return result != null ? Map<String, dynamic>.from(result) : null;
+  }, operationName: 'processThirdPartyPaymentSimple');
+}
+
+/// Traiter une demande de virement bancaire avec la fonction PostgreSQL
+Future<Map<String, dynamic>?> processBankTransferSimple(
+  String requestId,
+  String merchantAccount,
+  String actionType, {
+  String? bankReference,
+  String? bankReceiptUrl,
+  String? rejectionReason,
+}) async {
+  return await _safeSupabaseOperation<Map<String, dynamic>?>(() async {
+    print('🔄 Traitement virement bancaire: $requestId, action: $actionType');
+    
+    final result = await client.rpc(
+      'process_bank_transfer_simple',
+      params: {
+        'request_id_param': requestId,
+        'merchant_account_param': merchantAccount,
+        'action_type': actionType,
+        'bank_reference_param': bankReference,
+        'bank_receipt_url_param': bankReceiptUrl,
+      },
+    );
+
+    print('📊 Résultat traitement virement: $result');
+    
+    if (result != null && result['success'] == true) {
+      // Créer une notification pour le client
+      final clientAccount = result['client_name'] != null ? 
+          await _getUserAccountByName(result['client_name']) : null;
+      
+      if (clientAccount != null) {
+        await _createPaymentNotification(
+          clientAccount,
+          actionType,
+          result,
+          'bank_transfer',
+          rejectionReason,
+        );
+      }
+      
+      return Map<String, dynamic>.from(result);
+    }
+    
+    return result != null ? Map<String, dynamic>.from(result) : null;
+  }, operationName: 'processBankTransferSimple');
+}
+
+/// Méthode helper pour récupérer le compte client par nom
+Future<String?> _getUserAccountByName(String userName) async {
+  try {
+    final response = await client
+        .from('users')
+        .select('account_number')
+        .eq('name', userName)
+        .limit(1)
+        .maybeSingle();
+    
+    return response?['account_number'];
+  } catch (e) {
+    print('⚠️ Erreur récupération compte par nom: $e');
+    return null;
+  }
+}
+
+/// Créer des notifications appropriées selon l'action
+Future<void> _createPaymentNotification(
+  String userAccount,
+  String actionType,
+  Map<String, dynamic> result,
+  String paymentType,
+  String? rejectionReason,
+) async {
+  try {
+    String title;
+    String message;
+    String notificationType;
+    String priority = 'normal';
+    
+    final amount = result['amount']?.toString() ?? '0';
+    final merchantName = result['merchant_name']?.toString() ?? 'Marchand';
+    
+    switch (actionType) {
+      case 'processing':
+        if (paymentType == 'third_party_payment') {
+          title = '🔄 Paiement en cours de traitement';
+          message = 'Votre paiement de ${amount} FCFA est en cours de traitement par $merchantName. Votre solde a été débité.';
+          notificationType = 'third_party_payment_processing';
+        } else {
+          title = '🔄 Virement en cours de traitement';
+          message = 'Votre virement de ${result['total_amount']?.toString() ?? amount} FCFA est en cours de traitement par $merchantName. Votre solde a été débité.';
+          notificationType = 'bank_transfer_processing';
+        }
+        break;
+        
+      case 'completed':
+        if (paymentType == 'third_party_payment') {
+          title = '✅ Paiement terminé avec succès';
+          message = 'Votre paiement de ${amount} FCFA pour ${result['beneficiary_name'] ?? 'le bénéficiaire'} a été effectué avec succès.';
+          notificationType = 'third_party_payment_completed';
+        } else {
+          title = '✅ Virement terminé avec succès';
+          message = 'Votre virement de ${result['total_amount']?.toString() ?? amount} FCFA vers ${result['bank_name'] ?? 'votre banque'} a été effectué avec succès.';
+          notificationType = 'bank_transfer_completed';
+          if (result['bank_reference'] != null) {
+            message += ' Référence bancaire: ${result['bank_reference']}.';
+          }
+        }
+        break;
+        
+      case 'rejected':
+        title = '❌ Demande rejetée';
+        message = paymentType == 'third_party_payment' 
+            ? 'Votre demande de paiement de ${amount} FCFA a été rejetée.'
+            : 'Votre demande de virement de ${result['total_amount']?.toString() ?? amount} FCFA a été rejetée.';
+        
+        if (rejectionReason != null && rejectionReason.isNotEmpty) {
+          message += ' Motif: $rejectionReason.';
+        }
+        
+        if (result['auto_rejected'] == true) {
+          message += ' Votre solde était insuffisant au moment du traitement.';
+        } else {
+          message += ' Votre solde a été re-crédité si il avait été débité.';
+        }
+        
+        notificationType = paymentType == 'third_party_payment' 
+            ? 'third_party_payment_rejected' 
+            : 'bank_transfer_rejected';
+        priority = 'high';
+        break;
+        
+      case 'cancelled':
+        title = '🔙 Demande annulée';
+        message = paymentType == 'third_party_payment' 
+            ? 'Votre demande de paiement de ${amount} FCFA a été annulée par le marchand.'
+            : 'Votre demande de virement de ${result['total_amount']?.toString() ?? amount} FCFA a été annulée par le marchand.';
+        
+        if (rejectionReason != null && rejectionReason.isNotEmpty) {
+          message += ' Motif: $rejectionReason.';
+        }
+        
+        message += ' Votre solde a été re-crédité.';
+        
+        notificationType = paymentType == 'third_party_payment' 
+            ? 'third_party_payment_cancelled' 
+            : 'bank_transfer_cancelled';
+        priority = 'normal';
+        break;
+        
+      default:
+        return; // Pas de notification pour les autres actions
+    }
+    
+    await addNotification(AppNotification(
+      id: _uuid.v4(),
+      userAccount: userAccount,
+      title: title,
+      message: message,
+      type: notificationType,
+      priority: priority,
+      relatedId: result['transaction_id']?.toString(),
+      relatedType: paymentType,
+      createdAt: DateTime.now(),
+    ));
+    
+    print('✅ Notification $actionType créée pour $userAccount');
+  } catch (e) {
+    print('⚠️ Erreur création notification: $e');
+  }
+}
+
+// =====================================================
+// MÉTHODES SIMPLIFIÉES POUR LES PROVIDERS
+// =====================================================
+
+/// Méthode simplifiée pour commencer le traitement d'un paiement tiers
+Future<bool> startThirdPartyPaymentProcessing(String requestId, String merchantAccount) async {
+  final result = await processThirdPartyPaymentSimple(requestId, merchantAccount, 'processing');
+  return result?['success'] == true;
+}
+
+/// Méthode simplifiée pour terminer un paiement tiers
+Future<bool> completeThirdPartyPayment(String requestId, String merchantAccount) async {
+  final result = await processThirdPartyPaymentSimple(requestId, merchantAccount, 'completed');
+  return result?['success'] == true;
+}
+
+/// Méthode simplifiée pour rejeter un paiement tiers
+Future<bool> rejectThirdPartyPayment(
+  String requestId, 
+  String merchantAccount, 
+  String rejectionReason,
+) async {
+  final result = await processThirdPartyPaymentSimple(
+    requestId, 
+    merchantAccount, 
+    'rejected',
+    rejectionReason: rejectionReason,
+  );
+  return result?['success'] == true;
+}
+
+/// Méthode simplifiée pour annuler un paiement tiers
+Future<bool> cancelThirdPartyPayment(
+  String requestId, 
+  String merchantAccount, 
+  String cancellationReason,
+) async {
+  final result = await processThirdPartyPaymentSimple(
+    requestId, 
+    merchantAccount, 
+    'cancelled',
+    rejectionReason: cancellationReason,
+  );
+  return result?['success'] == true;
+}
+
+/// Méthode simplifiée pour commencer le traitement d'un virement bancaire
+Future<bool> startBankTransferProcessing(String requestId, String merchantAccount) async {
+  final result = await processBankTransferSimple(requestId, merchantAccount, 'processing');
+  return result?['success'] == true;
+}
+
+/// Méthode simplifiée pour terminer un virement bancaire
+Future<bool> completeBankTransfer(
+  String requestId, 
+  String merchantAccount, {
+  String? bankReference,
+  String? bankReceiptUrl,
+}) async {
+  final result = await processBankTransferSimple(
+    requestId, 
+    merchantAccount, 
+    'completed',
+    bankReference: bankReference,
+    bankReceiptUrl: bankReceiptUrl,
+  );
+  return result?['success'] == true;
+}
+
+/// Méthode simplifiée pour rejeter un virement bancaire
+Future<bool> rejectBankTransfer(
+  String requestId, 
+  String merchantAccount, 
+  String rejectionReason,
+) async {
+  final result = await processBankTransferSimple(
+    requestId, 
+    merchantAccount, 
+    'rejected',
+    rejectionReason: rejectionReason,
+  );
+  return result?['success'] == true;
+}
+
+/// Méthode simplifiée pour annuler un virement bancaire
+Future<bool> cancelBankTransfer(
+  String requestId, 
+  String merchantAccount, 
+  String cancellationReason,
+) async {
+  final result = await processBankTransferSimple(
+    requestId, 
+    merchantAccount, 
+    'cancelled',
+    rejectionReason: cancellationReason,
+  );
+  return result?['success'] == true;
+}
+
+
+
+// =====================================================
+
+/// Nouvelle méthode updateThirdPartyPaymentStatus qui utilise les fonctions PostgreSQL
+
+
+
+
+Future<bool> updateThirdPartyPaymentStatus(
+  String requestId,
+  String status, {
+  String? rejectionReason,
+  String? merchantNotes,
+}) async {
+  try {
+    // Récupérer la demande pour obtenir le merchant account
+    final request = await client
+        .from('third_party_payment_requests')
+        .select('merchant_account')
+        .eq('id', requestId)
+        .single();
+    
+    if (request == null || request['merchant_account'] == null) {
+      print('❌ Demande ou merchant non trouvé pour: $requestId');
+      return false;
+    }
+    
+    final merchantAccount = request['merchant_account'] as String;
+    
+    switch (status) {
+      case 'processing':
+        return await startThirdPartyPaymentProcessing(requestId, merchantAccount);
+      case 'completed':
+        return await completeThirdPartyPayment(requestId, merchantAccount);
+      case 'rejected':
+        return await rejectThirdPartyPayment(requestId, merchantAccount, rejectionReason ?? 'Demande rejetée');
+      case 'cancelled':
+        return await cancelThirdPartyPayment(requestId, merchantAccount, rejectionReason ?? 'Demande annulée');
+      default:
+        print('⚠️ Statut non géré pour paiement tiers: $status');
+        return false;
+    }
+  } catch (e) {
+    print('❌ Erreur updateThirdPartyPaymentStatus: $e');
+    return false;
+  }
+}
+
+/// Nouvelle méthode updateBankTransferStatus qui utilise les fonctions PostgreSQL
+
+Future<bool> updateBankTransferStatus(
+  String requestId,
+  String status, {
+  String? bankReference,
+  String? bankReceiptUrl,
+  String? rejectionReason,
+  String? merchantNotes,
+}) async {
+  try {
+    // Récupérer la demande pour obtenir le merchant account
+    final request = await client
+        .from('bank_transfer_requests')
+        .select('merchant_account')
+        .eq('id', requestId)
+        .single();
+    
+    if (request == null || request['merchant_account'] == null) {
+      print('❌ Demande ou merchant non trouvé pour: $requestId');
+      return false;
+    }
+    
+    final merchantAccount = request['merchant_account'] as String;
+    
+    switch (status) {
+      case 'processing':
+        return await startBankTransferProcessing(requestId, merchantAccount);
+      case 'completed':
+        return await completeBankTransfer(
+          requestId, 
+          merchantAccount,
+          bankReference: bankReference,
+          bankReceiptUrl: bankReceiptUrl,
+        );
+      case 'rejected':
+        return await rejectBankTransfer(requestId, merchantAccount, rejectionReason ?? 'Demande rejetée');
+      case 'cancelled':
+        return await cancelBankTransfer(requestId, merchantAccount, rejectionReason ?? 'Demande annulée');
+      default:
+        print('⚠️ Statut non géré pour virement bancaire: $status');
+        return false;
+    }
+  } catch (e) {
+    print('❌ Erreur updateBankTransferStatus: $e');
+    return false;
   }
 }
 }

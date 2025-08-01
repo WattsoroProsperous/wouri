@@ -1157,67 +1157,6 @@ String _getTimeAgo(DateTime dateTime) {
     );
   }
 
-  Widget _buildPendingRequestTile(CashRequest request, bool isTablet) {
-    final isWithdrawal = request.type == 'withdrawal';
-    return GestureDetector(
-      onTap: () {
-        if (isWithdrawal) {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => MerchantValidationScreen(request: request, merchant: widget.user),
-            ),
-          );
-        } else {
-          _showDepositValidationDialog(request);
-        }
-      },
-      child: Container(
-        padding: EdgeInsets.all(AppTheme.spacingMd),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          border: Border.all(
-            color: isWithdrawal ? AppColors.accent.withOpacity(0.3) : AppColors.success.withOpacity(0.3),
-            width: 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: EdgeInsets.all(AppTheme.spacingXs),
-              decoration: BoxDecoration(
-                color: (isWithdrawal ? AppColors.accent : AppColors.success).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-              ),
-              child: Icon(
-                isWithdrawal ? Icons.remove_circle_outline : Icons.add_circle_outline,
-                color: isWithdrawal ? AppColors.accent : AppColors.success,
-                size: 20,
-              ),
-            ),
-            SizedBox(width: AppTheme.spacingMd),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${isWithdrawal ? 'Retrait' : 'Dépôt'} - ${request.amount.toStringAsFixed(0)} FCFA',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
-                  ),
-                  Text(
-                    'Il y a ${_getTimeAgo(request.createdAt)}',
-                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.arrow_forward_ios_rounded, size: 16, color: AppColors.textSecondary),
-          ],
-        ),
-      ),
-    );
-  }
 
   Widget _buildStatsSection(bool isTablet) {
     return Consumer2<MerchantStatsProvider, AuthProvider>(

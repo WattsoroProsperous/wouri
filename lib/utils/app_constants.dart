@@ -16,6 +16,10 @@ class AppConstants {
   static const Duration processingDeadlineDuration = Duration(days: 3);
   static const Duration notificationDisplayDuration = Duration(seconds: 5);
   static const Duration authTokenRefreshInterval = Duration(hours: 12);
+  static const int bankTransferProcessingDays = 3;
+  static const int thirdPartyPaymentProcessingDays = 3;
+  //static const int qrCodeExpirationMinutes = 15;
+  static const int requestCancellationTimeoutHours = 24;
   
   // Distances (en kilomètres)
   static const List<double> merchantSearchRadii = [2.0, 5.0, 10.0, 25.0, 50.0];
@@ -38,7 +42,7 @@ class AppConstants {
     'rejected'
   ];
   
-  static const List<String> validThirdPartyPaymentStatuses = [
+  static const List<String> thirdPartyPaymentStatuses = [
     'pending',
     'assigned',
     'processing',
@@ -47,7 +51,7 @@ class AppConstants {
     'cancelled'
   ];
   
-  static const List<String> validBankTransferStatuses = [
+  static const List<String> bankTransferStatuses = [
     'pending',
     'assigned',
     'processing',
@@ -55,6 +59,16 @@ class AppConstants {
     'rejected',
     'cancelled'
   ];
+  
+  // Types de paiement tiers
+  static const Map<String, String> paymentTypes = {
+    'utility': 'Facture (Eau, Électricité, Internet)',
+    'education': 'Frais scolaires / Formation',
+    'healthcare': 'Frais médicaux / Pharmacie',
+    'shopping': 'Achat en ligne / E-commerce',
+    'service': 'Service professionnel',
+    'other': 'Autre paiement',
+  };
   
   static const List<String> validTransactionStatuses = [
     'pending',
@@ -86,7 +100,11 @@ class AppConstants {
   static const String defaultSuccessMessage = 'Opération réussie.';
   static const String noInternetMessage = 'Vérifiez votre connexion internet.';
   static const String serverErrorMessage = 'Erreur serveur. Réessayez plus tard.';
-  
+  static const int apiSuccessCode = 200;
+  static const int apiErrorCode = 400;
+  static const int apiUnauthorizedCode = 401;
+  static const int apiNotFoundCode = 404;
+  static const int apiServerErrorCode = 500;
   // Paramètres de l'interface utilisateur
   static const int maxRecentTransactions = 50;
   static const int maxNotificationsToShow = 100;
@@ -114,11 +132,79 @@ class AppConstants {
   static const String languagePreferencesKey = '${storageKeyPrefix}language';
   static const String notificationPreferencesKey = '${storageKeyPrefix}notifications';
   
-  // URLs et endpoints (si nécessaire)
-  static const String supportEmail = 'support@cashmanagement.app';
-  static const String websiteUrl = 'https://cashmanagement.app';
-  static const String privacyPolicyUrl = 'https://cashmanagement.app/privacy';
-  static const String termsOfServiceUrl = 'https://cashmanagement.app/terms';
+ // Configurations géographiques
+  static const double defaultSearchRadiusKm = 10.0;
+  static const double maxSearchRadiusKm = 50.0;
+  static const List<String> ivoirianCities = [
+    'Abidjan',
+    'Bouaké',
+    'Daloa',
+    'Yamoussoukro',
+    'Korhogo',
+    'San-Pédro',
+    'Man',
+    'Divo',
+    'Gagnoa',
+    'Abengourou',
+    'Agnibilékrou',
+    'Bondoukou',
+    'Grand-Bassam',
+    'Sassandra',
+    'Séguéla',
+    'Odienné',
+    'Danané',
+    'Issia',
+    'Soubré',
+    'Tabou',
+    'Cocody',
+    'Plateau',
+    'Adjamé',
+    'Yopougon',
+    'Marcory',
+    'Treichville',
+    'Koumassi',
+    'Port-Bouët',
+    'Abobo',
+    'Anyama',
+  ];
+  
+  // URLs et endpoints (à adapter selon votre configuration)
+  static const String baseApiUrl = 'https://your-supabase-url.supabase.co';
+  static const String supportEmail = 'support@cashmanagement.ci';
+  static const String supportPhone = '+225 07 00 00 00 00';
+  
+  // Versions et configurations app
+  static const String minSupportedApiVersion = '1.0';
+  static const bool enableDebugLogs = true; // À désactiver en production
+  static const bool enableAnalytics = false; // À configurer selon besoins
+  
+  // Méthodes utilitaires
+  static String formatCurrency(double amount) {
+    return '${amount.toStringAsFixed(0)} FCFA';
+  }
+  
+  static String getPaymentTypeLabel(String paymentType) {
+    return paymentTypes[paymentType] ?? 'Type inconnu';
+  }
+  
+  static bool isValidAmount(double amount) {
+    return amount >= minTransactionAmount && amount <= maxTransactionAmount;
+  }
+  
+  static bool isValidPhoneNumber(String phone) {
+    final regex = RegExp(phonePattern);
+    return regex.hasMatch(phone.trim());
+  }
+  
+  static bool isValidEmail(String email) {
+    final regex = RegExp(emailPattern);
+    return regex.hasMatch(email.trim());
+  }
+  
+  static Duration getProcessingDeadline() {
+    return Duration(days: thirdPartyPaymentProcessingDays);
+  }
+  
 }
 
 // =====================================================
@@ -300,9 +386,9 @@ class ConfigUtils {
       case 'cash_request':
         return AppConstants.validCashRequestStatuses.contains(status);
       case 'third_party_payment':
-        return AppConstants.validThirdPartyPaymentStatuses.contains(status);
+        return AppConstants.thirdPartyPaymentStatuses.contains(status);
       case 'bank_transfer':
-        return AppConstants.validBankTransferStatuses.contains(status);
+        return AppConstants.bankTransferStatuses.contains(status);
       case 'transaction':
         return AppConstants.validTransactionStatuses.contains(status);
       default:

@@ -1,3 +1,5 @@
+import 'package:cash_management_app/utils/app_constants.dart';
+
 class ValidationService {
   static bool isValidAmount(double amount) {
     return amount > 0 && amount <= 1000000; // Maximum 1M FCFA
@@ -38,53 +40,35 @@ class ValidationService {
     required String description,
     required double userBalance,
   }) {
+    // Validation du nom du bénéficiaire
     if (beneficiaryName.trim().isEmpty) {
-      return 'Nom du bénéficiaire requis.';
+      return 'Le nom du bénéficiaire est requis';
+    }
+    if (beneficiaryName.trim().length < 2) {
+      return 'Le nom du bénéficiaire doit contenir au moins 2 caractères';
     }
 
-    if (!isValidAmount(amount)) {
-      return 'Montant invalide.';
+    // Validation du montant
+    if (amount <= 0) {
+      return 'Le montant doit être supérieur à 0';
+    }
+    if (amount > AppConstants.maxTransactionAmount) {
+      return 'Le montant ne peut pas dépasser ${AppConstants.maxTransactionAmount.toStringAsFixed(0)} FCFA';
     }
 
+    // Note: Pour les paiements tiers, on ne vérifie pas le solde ici car 
+    // le débit se fait seulement quand le merchant commence le traitement
+
+    // Validation de la description
     if (description.trim().isEmpty) {
-      return 'Description du paiement requise.';
+      return 'La description est requise';
     }
-
-    if (amount > userBalance) {
-      return 'Solde insuffisant.';
-    }
-
-    return null; // Validation réussie
-  }
-
-  static String? validateBankTransfer({
-    required String bankName,
-    required String bankAccountNumber,
-    required String accountHolderName,
-    required double amount,
-    required double userBalance,
-  }) {
-    if (bankName.trim().isEmpty) {
-      return 'Nom de la banque requis.';
-    }
-
-    if (!isValidBankAccount(bankAccountNumber)) {
-      return 'Numéro de compte bancaire invalide.';
-    }
-
-    if (accountHolderName.trim().isEmpty) {
-      return 'Nom du titulaire du compte requis.';
-    }
-
-    if (!isValidAmount(amount)) {
-      return 'Montant invalide.';
-    }
-
-    final totalAmount = amount + 500; // Frais de virement
-    if (totalAmount > userBalance) {
-      return 'Solde insuffisant (frais de 500 FCFA inclus).';
+    if (description.trim().length < 10) {
+      return 'La description doit contenir au moins 10 caractères';
     }
 
     return null; // Validation réussie
   }
+
+  
 }

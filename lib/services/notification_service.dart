@@ -93,7 +93,7 @@ class NotificationService {
     }
   }
 
-  Future<void> sendThirdPartyPaymentNotification({
+   Future<void> sendThirdPartyPaymentNotification({
     required String userAccount,
     required String beneficiaryName,
     required double amount,
@@ -101,21 +101,20 @@ class NotificationService {
     required String requestId,
   }) async {
     try {
-      // Notification pour le client
       await _databaseService.addNotification(AppNotification(
-        id: const Uuid().v4(),
+        id: Uuid().v4(),
         userAccount: userAccount,
-        title: 'Demande de paiement envoyée !',
-        message: 'Votre demande de paiement de ${amount.toStringAsFixed(0)} FCFA à $beneficiaryName a été envoyée. Un marchand la traitera sous 3 jours.',
-        type: 'third_party_payment',
+        title: '📋 Demande de paiement créée',
+        message: 'Votre demande de paiement de ${amount.toStringAsFixed(0)} FCFA pour $beneficiaryName a été créée et sera traitée par un marchand.',
+        type: 'third_party_payment_created',
+        priority: 'normal',
         relatedId: requestId,
         relatedType: 'third_party_payment',
-        priority: 'normal',
         createdAt: DateTime.now(),
       ));
-
+      print('✅ Notification de paiement tiers envoyée');
     } catch (e) {
-      print('❌ Erreur notification paiement tiers: $e');
+      print('⚠️ Erreur envoi notification: $e');
     }
   }
 
@@ -245,6 +244,8 @@ class NotificationService {
       print('❌ Erreur notification mise à jour statut: $e');
     }
   }
+
+  
 }
 
 // =====================================================
@@ -395,4 +396,7 @@ class ErrorHandlerService {
     // Ici vous pourriez envoyer l'erreur à un service de monitoring
     // comme Sentry, Firebase Crashlytics, etc.
   }
+
+
+  
 }

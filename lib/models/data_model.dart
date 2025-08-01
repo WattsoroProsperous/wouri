@@ -496,35 +496,24 @@ class CashRequest {
 
 class ThirdPartyPaymentRequest {
   final String id;
-  final String userAccount; // Client payeur
-
-  // Bénéficiaire (service/fournisseur)
+  final String userAccount;
   final String beneficiaryName;
-  final String? beneficiaryAccount; // Si c'est un utilisateur de l'app
   final String? beneficiaryPhone;
   final String? beneficiaryEmail;
-
+  final String? beneficiaryAccount;
   final double amount;
-  final String description; // Description du service/bien
-  final String? reference; // Référence de facture, etc.
-
-  // Merchant assigné pour traitement
+  final String description;
+  final String? reference;
+  final String? paymentType; // ⭐ NOUVEAU
+  final String status;
   final String? merchantAccount;
   final String? merchantName;
-
-  // Statuts selon workflow (traitement à distance)
-  final String status; // 'pending', 'assigned', 'processing', 'completed', 'rejected', 'cancelled'
-
-  // Gestion des débits/crédits
   final bool balanceDebited;
   final DateTime? debitedAt;
-  final DateTime? creditedBackAt; // Si annulation/rejet
-
-  // Notes et délais
+  final DateTime? creditedBackAt;
   final String? merchantNotes;
   final String? rejectionReason;
-  final DateTime? processingDeadline; // Max 3 jours
-
+  final DateTime? processingDeadline; // ⭐ NOUVEAU
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? completedAt;
@@ -533,21 +522,22 @@ class ThirdPartyPaymentRequest {
     required this.id,
     required this.userAccount,
     required this.beneficiaryName,
-    this.beneficiaryAccount,
     this.beneficiaryPhone,
     this.beneficiaryEmail,
+    this.beneficiaryAccount,
     required this.amount,
     required this.description,
     this.reference,
+    this.paymentType, // ⭐ NOUVEAU
+    required this.status,
     this.merchantAccount,
     this.merchantName,
-    this.status = 'pending',
     this.balanceDebited = false,
     this.debitedAt,
     this.creditedBackAt,
     this.merchantNotes,
     this.rejectionReason,
-    this.processingDeadline,
+    this.processingDeadline, // ⭐ NOUVEAU
     required this.createdAt,
     required this.updatedAt,
     this.completedAt,
@@ -555,35 +545,28 @@ class ThirdPartyPaymentRequest {
 
   factory ThirdPartyPaymentRequest.fromJson(Map<String, dynamic> json) {
     return ThirdPartyPaymentRequest(
-      id: json['id'],
-      userAccount: json['user_account'],
-      beneficiaryName: json['beneficiary_name'],
-      beneficiaryAccount: json['beneficiary_account'],
+      id: json['id'] ?? '',
+      userAccount: json['user_account'] ?? '',
+      beneficiaryName: json['beneficiary_name'] ?? '',
       beneficiaryPhone: json['beneficiary_phone'],
       beneficiaryEmail: json['beneficiary_email'],
-      amount: (json['amount'] as num).toDouble(),
-      description: json['description'],
+      beneficiaryAccount: json['beneficiary_account'],
+      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+      description: json['description'] ?? '',
       reference: json['reference'],
+      paymentType: json['payment_type'], // ⭐ NOUVEAU
+      status: json['status'] ?? 'pending',
       merchantAccount: json['merchant_account'],
       merchantName: json['merchant_name'],
-      status: json['status'] ?? 'pending',
       balanceDebited: json['balance_debited'] ?? false,
-      debitedAt: json['debited_at'] != null
-          ? DateTime.parse(json['debited_at'])
-          : null,
-      creditedBackAt: json['credited_back_at'] != null
-          ? DateTime.parse(json['credited_back_at'])
-          : null,
+      debitedAt: json['debited_at'] != null ? DateTime.parse(json['debited_at']) : null,
+      creditedBackAt: json['credited_back_at'] != null ? DateTime.parse(json['credited_back_at']) : null,
       merchantNotes: json['merchant_notes'],
       rejectionReason: json['rejection_reason'],
-      processingDeadline: json['processing_deadline'] != null
-          ? DateTime.parse(json['processing_deadline'])
-          : null,
-      createdAt: DateTime.parse(json['created_at']),
-      updatedAt: DateTime.parse(json['updated_at']),
-      completedAt: json['completed_at'] != null
-          ? DateTime.parse(json['completed_at'])
-          : null,
+      processingDeadline: json['processing_deadline'] != null ? DateTime.parse(json['processing_deadline']) : null, // ⭐ NOUVEAU
+      createdAt: DateTime.parse(json['created_at'] ?? DateTime.now().toIso8601String()),
+      updatedAt: DateTime.parse(json['updated_at'] ?? DateTime.now().toIso8601String()),
+      completedAt: json['completed_at'] != null ? DateTime.parse(json['completed_at']) : null,
     );
   }
 
@@ -592,25 +575,76 @@ class ThirdPartyPaymentRequest {
       'id': id,
       'user_account': userAccount,
       'beneficiary_name': beneficiaryName,
-      'beneficiary_account': beneficiaryAccount,
       'beneficiary_phone': beneficiaryPhone,
       'beneficiary_email': beneficiaryEmail,
+      'beneficiary_account': beneficiaryAccount,
       'amount': amount,
       'description': description,
       'reference': reference,
+      'payment_type': paymentType, // ⭐ NOUVEAU
+      'status': status,
       'merchant_account': merchantAccount,
       'merchant_name': merchantName,
-      'status': status,
       'balance_debited': balanceDebited,
       'debited_at': debitedAt?.toIso8601String(),
       'credited_back_at': creditedBackAt?.toIso8601String(),
       'merchant_notes': merchantNotes,
       'rejection_reason': rejectionReason,
-      'processing_deadline': processingDeadline?.toIso8601String(),
+      'processing_deadline': processingDeadline?.toIso8601String(), // ⭐ NOUVEAU
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
       'completed_at': completedAt?.toIso8601String(),
     };
+  }
+
+  ThirdPartyPaymentRequest copyWith({
+    String? id,
+    String? userAccount,
+    String? beneficiaryName,
+    String? beneficiaryPhone,
+    String? beneficiaryEmail,
+    String? beneficiaryAccount,
+    double? amount,
+    String? description,
+    String? reference,
+    String? paymentType,
+    String? status,
+    String? merchantAccount,
+    String? merchantName,
+    bool? balanceDebited,
+    DateTime? debitedAt,
+    DateTime? creditedBackAt,
+    String? merchantNotes,
+    String? rejectionReason,
+    DateTime? processingDeadline,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    DateTime? completedAt,
+  }) {
+    return ThirdPartyPaymentRequest(
+      id: id ?? this.id,
+      userAccount: userAccount ?? this.userAccount,
+      beneficiaryName: beneficiaryName ?? this.beneficiaryName,
+      beneficiaryPhone: beneficiaryPhone ?? this.beneficiaryPhone,
+      beneficiaryEmail: beneficiaryEmail ?? this.beneficiaryEmail,
+      beneficiaryAccount: beneficiaryAccount ?? this.beneficiaryAccount,
+      amount: amount ?? this.amount,
+      description: description ?? this.description,
+      reference: reference ?? this.reference,
+      paymentType: paymentType ?? this.paymentType,
+      status: status ?? this.status,
+      merchantAccount: merchantAccount ?? this.merchantAccount,
+      merchantName: merchantName ?? this.merchantName,
+      balanceDebited: balanceDebited ?? this.balanceDebited,
+      debitedAt: debitedAt ?? this.debitedAt,
+      creditedBackAt: creditedBackAt ?? this.creditedBackAt,
+      merchantNotes: merchantNotes ?? this.merchantNotes,
+      rejectionReason: rejectionReason ?? this.rejectionReason,
+      processingDeadline: processingDeadline ?? this.processingDeadline,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      completedAt: completedAt ?? this.completedAt,
+    );
   }
 }
 
@@ -621,37 +655,23 @@ class ThirdPartyPaymentRequest {
 class BankTransferRequest {
   final String id;
   final String userAccount;
-
-  // Informations bancaires (par défaut depuis profil utilisateur)
   final String bankName;
   final String bankAccountNumber;
   final String accountHolderName;
-
   final double amount;
-  final double fees; // Frais de virement
-  final double totalAmount; // amount + fees
-
-  // Merchant assigné pour traitement
+  final double fees;
+  final double totalAmount;
+  final String status;
   final String? merchantAccount;
   final String? merchantName;
-
-  // Statuts selon workflow (traitement à distance)
-  final String status; // 'pending', 'assigned', 'processing', 'completed', 'rejected', 'cancelled'
-
-  // Gestion des débits/crédits
   final bool balanceDebited;
   final DateTime? debitedAt;
-  final DateTime? creditedBackAt; // Si annulation/rejet
-
-  // Références bancaires
-  final String? bankReference; // Référence fournie par la banque
-  final String? bankReceiptUrl; // URL du reçu bancaire
-
-  // Notes et délais
+  final DateTime? creditedBackAt;
+  final String? bankReference;
+  final String? bankReceiptUrl;
   final String? merchantNotes;
   final String? rejectionReason;
-  final DateTime? processingDeadline; // Max 3 jours
-
+  final DateTime? processingDeadline; // ⭐ NOUVEAU
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? completedAt;
@@ -663,11 +683,11 @@ class BankTransferRequest {
     required this.bankAccountNumber,
     required this.accountHolderName,
     required this.amount,
-    this.fees = 500.0,
+    required this.fees,
     required this.totalAmount,
+    required this.status,
     this.merchantAccount,
     this.merchantName,
-    this.status = 'pending',
     this.balanceDebited = false,
     this.debitedAt,
     this.creditedBackAt,
@@ -675,7 +695,7 @@ class BankTransferRequest {
     this.bankReceiptUrl,
     this.merchantNotes,
     this.rejectionReason,
-    this.processingDeadline,
+    this.processingDeadline, // ⭐ NOUVEAU
     required this.createdAt,
     required this.updatedAt,
     this.completedAt,
@@ -683,36 +703,28 @@ class BankTransferRequest {
 
   factory BankTransferRequest.fromJson(Map<String, dynamic> json) {
     return BankTransferRequest(
-      id: json['id'],
-      userAccount: json['user_account'],
-      bankName: json['bank_name'],
-      bankAccountNumber: json['bank_account_number'],
-      accountHolderName: json['account_holder_name'],
-      amount: (json['amount'] as num).toDouble(),
-      fees: (json['fees'] as num?)?.toDouble() ?? 500.0,
-      totalAmount: (json['total_amount'] as num).toDouble(),
+      id: json['id'] ?? '',
+      userAccount: json['user_account'] ?? '',
+      bankName: json['bank_name'] ?? '',
+      bankAccountNumber: json['bank_account_number'] ?? '',
+      accountHolderName: json['account_holder_name'] ?? '',
+      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+      fees: (json['fees'] as num?)?.toDouble() ?? 0.0,
+      totalAmount: (json['total_amount'] as num?)?.toDouble() ?? 0.0,
+      status: json['status'] ?? 'pending',
       merchantAccount: json['merchant_account'],
       merchantName: json['merchant_name'],
-      status: json['status'] ?? 'pending',
       balanceDebited: json['balance_debited'] ?? false,
-      debitedAt: json['debited_at'] != null
-          ? DateTime.parse(json['debited_at'])
-          : null,
-      creditedBackAt: json['credited_back_at'] != null
-          ? DateTime.parse(json['credited_back_at'])
-          : null,
+      debitedAt: json['debited_at'] != null ? DateTime.parse(json['debited_at']) : null,
+      creditedBackAt: json['credited_back_at'] != null ? DateTime.parse(json['credited_back_at']) : null,
       bankReference: json['bank_reference'],
       bankReceiptUrl: json['bank_receipt_url'],
       merchantNotes: json['merchant_notes'],
       rejectionReason: json['rejection_reason'],
-      processingDeadline: json['processing_deadline'] != null
-          ? DateTime.parse(json['processing_deadline'])
-          : null,
-      createdAt: DateTime.parse(json['created_at']),
-      updatedAt: DateTime.parse(json['updated_at']),
-      completedAt: json['completed_at'] != null
-          ? DateTime.parse(json['completed_at'])
-          : null,
+      processingDeadline: json['processing_deadline'] != null ? DateTime.parse(json['processing_deadline']) : null, // ⭐ NOUVEAU
+      createdAt: DateTime.parse(json['created_at'] ?? DateTime.now().toIso8601String()),
+      updatedAt: DateTime.parse(json['updated_at'] ?? DateTime.now().toIso8601String()),
+      completedAt: json['completed_at'] != null ? DateTime.parse(json['completed_at']) : null,
     );
   }
 
@@ -726,9 +738,9 @@ class BankTransferRequest {
       'amount': amount,
       'fees': fees,
       'total_amount': totalAmount,
+      'status': status,
       'merchant_account': merchantAccount,
       'merchant_name': merchantName,
-      'status': status,
       'balance_debited': balanceDebited,
       'debited_at': debitedAt?.toIso8601String(),
       'credited_back_at': creditedBackAt?.toIso8601String(),
@@ -736,11 +748,61 @@ class BankTransferRequest {
       'bank_receipt_url': bankReceiptUrl,
       'merchant_notes': merchantNotes,
       'rejection_reason': rejectionReason,
-      'processing_deadline': processingDeadline?.toIso8601String(),
+      'processing_deadline': processingDeadline?.toIso8601String(), // ⭐ NOUVEAU
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
       'completed_at': completedAt?.toIso8601String(),
     };
+  }
+
+  BankTransferRequest copyWith({
+    String? id,
+    String? userAccount,
+    String? bankName,
+    String? bankAccountNumber,
+    String? accountHolderName,
+    double? amount,
+    double? fees,
+    double? totalAmount,
+    String? status,
+    String? merchantAccount,
+    String? merchantName,
+    bool? balanceDebited,
+    DateTime? debitedAt,
+    DateTime? creditedBackAt,
+    String? bankReference,
+    String? bankReceiptUrl,
+    String? merchantNotes,
+    String? rejectionReason,
+    DateTime? processingDeadline,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    DateTime? completedAt,
+  }) {
+    return BankTransferRequest(
+      id: id ?? this.id,
+      userAccount: userAccount ?? this.userAccount,
+      bankName: bankName ?? this.bankName,
+      bankAccountNumber: bankAccountNumber ?? this.bankAccountNumber,
+      accountHolderName: accountHolderName ?? this.accountHolderName,
+      amount: amount ?? this.amount,
+      fees: fees ?? this.fees,
+      totalAmount: totalAmount ?? this.totalAmount,
+      status: status ?? this.status,
+      merchantAccount: merchantAccount ?? this.merchantAccount,
+      merchantName: merchantName ?? this.merchantName,
+      balanceDebited: balanceDebited ?? this.balanceDebited,
+      debitedAt: debitedAt ?? this.debitedAt,
+      creditedBackAt: creditedBackAt ?? this.creditedBackAt,
+      bankReference: bankReference ?? this.bankReference,
+      bankReceiptUrl: bankReceiptUrl ?? this.bankReceiptUrl,
+      merchantNotes: merchantNotes ?? this.merchantNotes,
+      rejectionReason: rejectionReason ?? this.rejectionReason,
+      processingDeadline: processingDeadline ?? this.processingDeadline,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      completedAt: completedAt ?? this.completedAt,
+    );
   }
 }
 

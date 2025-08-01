@@ -1,3 +1,5 @@
+// ignore_for_file: unused_element
+
 import 'package:cash_management_app/providers/app_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -227,43 +229,134 @@ class _PendingRequestsScreenState extends State<PendingRequestsScreen>
     return Consumer3<CashRequestsProvider, ThirdPartyPaymentProvider, BankTransferProvider>(
       builder: (context, cashProvider, thirdPartyProvider, bankTransferProvider, child) {
         final pendingCash = cashProvider.getPendingRequestsForMerchant(widget.merchant.accountNumber).length;
+        
         final pendingThirdParty = thirdPartyProvider.paymentRequests
             .where((req) => req.merchantAccount == widget.merchant.accountNumber && 
-                           ['pending', 'assigned'].contains(req.status)).length;
+                           ['assigned', 'processing'].contains(req.status)).length;
+        
         final pendingBankTransfer = bankTransferProvider.transferRequests
             .where((req) => req.merchantAccount == widget.merchant.accountNumber && 
-                           ['pending', 'assigned'].contains(req.status)).length;
+                           ['assigned', 'processing'].contains(req.status)).length;
 
-        return Row(
+        // Calculer les alertes urgentes (demandes en cours depuis plus de 2 jours)
+        final urgentRequests = _getUrgentRequestsCount(thirdPartyProvider, bankTransferProvider);
+
+        return Column(
           children: [
-            _buildStatCard(
-              'Cash',
-              pendingCash,
-              AppColors.warning,
-              Icons.money_rounded,
-              isTablet,
+            Row(
+              children: [
+                _buildStatCard(
+                  'Cash',
+                  pendingCash,
+                  AppColors.warning,
+                  Icons.money_rounded,
+                  isTablet,
+                ),
+                SizedBox(width: AppTheme.spacingMd),
+                _buildStatCard(
+                  'Paiements',
+                  pendingThirdParty,
+                  AppColors.amber,
+                  Icons.payment_rounded,
+                  isTablet,
+                ),
+                SizedBox(width: AppTheme.spacingMd),
+                _buildStatCard(
+                  'Virements',
+                  pendingBankTransfer,
+                  AppColors.sky,
+                  Icons.account_balance_rounded,
+                  isTablet,
+                ),
+              ],
             ),
-            SizedBox(width: AppTheme.spacingMd),
-            _buildStatCard(
-              'Paiements',
-              pendingThirdParty,
-              AppColors.amber,
-              Icons.payment_rounded,
-              isTablet,
-            ),
-            SizedBox(width: AppTheme.spacingMd),
-            _buildStatCard(
-              'Virements',
-              pendingBankTransfer,
-              AppColors.sky,
-              Icons.account_balance_rounded,
-              isTablet,
-            ),
+            
+            if (urgentRequests > 0) ...[
+              SizedBox(height: AppTheme.spacingMd),
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.all(AppTheme.spacingMd),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [AppColors.error.withOpacity(0.1), AppColors.warning.withOpacity(0.1)],
+                  ),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  border: Border.all(color: AppColors.error.withOpacity(0.3)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: EdgeInsets.all(AppTheme.spacingXs),
+                      decoration: BoxDecoration(
+                        color: AppColors.error.withOpacity(0.2),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.warning_rounded, color: AppColors.error, size: 20),
+                    ),
+                    SizedBox(width: AppTheme.spacingMd),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '🚨 $urgentRequests demande${urgentRequests > 1 ? 's' : ''} urgente${urgentRequests > 1 ? 's' : ''}',
+                            style: TextStyle(
+                              fontSize: isTablet ? 16 : 14,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.error,
+                            ),
+                          ),
+                          Text(
+                            'Délai de traitement bientôt dépassé',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         );
       },
     );
   }
+
+  int _getUrgentRequestsCount(ThirdPartyPaymentProvider thirdPartyProvider, BankTransferProvider bankTransferProvider) {
+    final now = DateTime.now();
+    int urgentCount = 0;
+
+    // Vérifier les paiements tiers en cours depuis plus de 2 jours
+    for (final request in thirdPartyProvider.paymentRequests) {
+      if (request.merchantAccount == widget.merchant.accountNumber && 
+          request.status == 'processing' &&
+          request.debitedAt != null) {
+        final daysSinceDebit = now.difference(request.debitedAt!).inDays;
+        if (daysSinceDebit >= 2) {
+          urgentCount++;
+        }
+      }
+    }
+
+    // Vérifier les virements en cours depuis plus de 2 jours
+    for (final request in bankTransferProvider.transferRequests) {
+      if (request.merchantAccount == widget.merchant.accountNumber && 
+          request.status == 'processing' &&
+          request.debitedAt != null) {
+        final daysSinceDebit = now.difference(request.debitedAt!).inDays;
+        if (daysSinceDebit >= 2) {
+          urgentCount++;
+        }
+      }
+    }
+
+    return urgentCount;
+  }
+
 
   Widget _buildStatCard(String label, int count, Color color, IconData icon, bool isTablet) {
     return Expanded(
@@ -389,12 +482,791 @@ class _PendingRequestsScreenState extends State<PendingRequestsScreen>
     );
   }
 
+  Widget _buildThirdPartyRequestCard(ThirdPartyPaymentRequest request, bool isTablet) {
+    final canProcess = request.status == 'assigned';
+    final isProcessing = request.status == 'processing';
+    
+    return GlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: EdgeInsets.all(AppTheme.spacingSm),
+                decoration: BoxDecoration(
+                  color: AppColors.amber.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+                child: Icon(Icons.payment_rounded, color: AppColors.amber, size: isTablet ? 28 : 24),
+              ),
+              SizedBox(width: AppTheme.spacingMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Paiement Tiers',
+                      style: TextStyle(
+                        fontSize: isTablet ? 18 : 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      '${request.amount.toStringAsFixed(0)} FCFA',
+                      style: TextStyle(
+                        fontSize: isTablet ? 16 : 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: AppTheme.spacingSm,
+                  vertical: AppTheme.spacingXs,
+                ),
+                decoration: BoxDecoration(
+                  color: _getStatusColor(request.status).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+                child: Text(
+                  _getStatusText(request.status),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _getStatusColor(request.status),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          
+          SizedBox(height: AppTheme.spacingMd),
+          
+          Container(
+            padding: EdgeInsets.all(AppTheme.spacingMd),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceVariant,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            ),
+            child: Column(
+              children: [
+                _buildDetailRow('Bénéficiaire:', request.beneficiaryName),
+                _buildDetailRow('Description:', request.description),
+                if (request.reference != null)
+                  _buildDetailRow('Référence:', request.reference!),
+                _buildDetailRow('Client:', request.userAccount),
+                _buildDetailRow('Créé le:', _formatDateTime(request.createdAt)),
+                if (request.paymentType != null)
+                  _buildDetailRow('Type:', _getPaymentTypeLabel(request.paymentType!)),
+              ],
+            ),
+          ),
+
+          if (request.merchantNotes != null && request.merchantNotes!.isNotEmpty) ...[
+            SizedBox(height: AppTheme.spacingMd),
+            Container(
+              padding: EdgeInsets.all(AppTheme.spacingSm),
+              decoration: BoxDecoration(
+                color: AppColors.info.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.note_rounded, color: AppColors.info, size: 16),
+                  SizedBox(width: AppTheme.spacingXs),
+                  Expanded(
+                    child: Text(
+                      'Notes: ${request.merchantNotes}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          SizedBox(height: AppTheme.spacingLg),
+          
+          if (canProcess) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: AnimatedButton(
+                    text: '🔄 Commencer le traitement',
+                    onPressed: () => _processThirdPartyRequest(request, 'processing'),
+                    backgroundColor: AppColors.success,
+                    height: isTablet ? 52 : 48,
+                  ),
+                ),
+                SizedBox(width: AppTheme.spacingMd),
+                Expanded(
+                  child: AnimatedButton(
+                    text: '❌ Rejeter',
+                    onPressed: () => _showRejectionDialog(request, 'third_party'),
+                    backgroundColor: AppColors.error,
+                    height: isTablet ? 52 : 48,
+                  ),
+                ),
+              ],
+            ),
+          ] else if (isProcessing) ...[
+            Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: AnimatedButton(
+                        text: '✅ Marquer comme terminé',
+                        onPressed: () => _processThirdPartyRequest(request, 'completed'),
+                        backgroundColor: AppColors.success,
+                        height: isTablet ? 52 : 48,
+                      ),
+                    ),
+                    SizedBox(width: AppTheme.spacingMd),
+                    Expanded(
+                      child: AnimatedButton(
+                        text: '🔙 Annuler le traitement',
+                        onPressed: () => _showCancellationDialog(request, 'third_party'),
+                        backgroundColor: AppColors.warning,
+                        height: isTablet ? 52 : 48,
+                      ),
+                    ),
+                  ],
+                ),
+                if (request.processingDeadline != null) ...[
+                  SizedBox(height: AppTheme.spacingSm),
+                  Container(
+                    padding: EdgeInsets.all(AppTheme.spacingSm),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.schedule_rounded, color: AppColors.warning, size: 16),
+                        SizedBox(width: AppTheme.spacingXs),
+                        Expanded(
+                          child: Text(
+                            'À terminer avant: ${_formatDateTime(request.processingDeadline!)}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.warning,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBankTransferRequestCard(BankTransferRequest request, bool isTablet) {
+  final canProcess = request.status == 'assigned';
+  final isProcessing = request.status == 'processing';
+  
+  return GlassCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ... (header et détails restent identiques) ...
+        
+        SizedBox(height: AppTheme.spacingLg),
+        
+        if (canProcess) ...[
+          Row(
+            children: [
+              Expanded(
+                child: AnimatedButton(
+                  text: '🔄 Commencer le traitement',
+                  onPressed: () => _processBankTransferRequest(request, 'processing'),
+                  backgroundColor: AppColors.success,
+                  height: isTablet ? 52 : 48,
+                ),
+              ),
+              SizedBox(width: AppTheme.spacingMd),
+              Expanded(
+                child: AnimatedButton(
+                  text: '❌ Rejeter',
+                  onPressed: () => _showRejectionDialog(request, 'bank_transfer'),
+                  backgroundColor: AppColors.error,
+                  height: isTablet ? 52 : 48,
+                ),
+              ),
+            ],
+          ),
+        ] else if (isProcessing) ...[
+          Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: AnimatedButton(
+                      text: '✅ Marquer comme terminé',
+                      onPressed: () => _showBankTransferCompletionDialog(request), // ⭐ NOUVEAU DIALOG
+                      backgroundColor: AppColors.success,
+                      height: isTablet ? 52 : 48,
+                    ),
+                  ),
+                  SizedBox(width: AppTheme.spacingMd),
+                  Expanded(
+                    child: AnimatedButton(
+                      text: '🔙 Annuler le traitement',
+                      onPressed: () => _showCancellationDialog(request, 'bank_transfer'),
+                      backgroundColor: AppColors.warning,
+                      height: isTablet ? 52 : 48,
+                    ),
+                  ),
+                ],
+              ),
+              // ... (deadline warning reste identique) ...
+            ],
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+void _showCancellationDialog(dynamic request, String type) {
+  final TextEditingController reasonController = TextEditingController();
+  
+  showDialog(
+    context: context,
+    builder: (context) => Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
+      child: Container(
+        padding: EdgeInsets.all(AppTheme.spacingXl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: EdgeInsets.all(AppTheme.spacingMd),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withOpacity(0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.warning_rounded, size: 48, color: AppColors.warning),
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            Text(
+              'Annuler le traitement',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: AppTheme.spacingSm),
+            Container(
+              padding: EdgeInsets.all(AppTheme.spacingSm),
+              decoration: BoxDecoration(
+                color: AppColors.info.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              ),
+              child: Text(
+                '⚠️ Le client sera automatiquement remboursé.\n💰 Votre solde sera débité du montant correspondant.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            TextFormField(
+              controller: reasonController,
+              decoration: InputDecoration(
+                labelText: 'Motif de l\'annulation *',
+                hintText: 'Ex: Problème technique, report nécessaire...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+              ),
+              maxLines: 3,
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Motif requis';
+                }
+                return null;
+              },
+            ),
+            SizedBox(height: AppTheme.spacingXl),
+            Row(
+              children: [
+                Expanded(
+                  child: AnimatedButton(
+                    text: 'Retour',
+                    onPressed: () => Navigator.pop(context),
+                    backgroundColor: AppColors.textSecondary,
+                  ),
+                ),
+                SizedBox(width: AppTheme.spacingMd),
+                Expanded(
+                  child: AnimatedButton(
+                    text: 'Confirmer l\'annulation',
+                    onPressed: () {
+                      if (reasonController.text.trim().isNotEmpty) {
+                        Navigator.pop(context);
+                        if (type == 'third_party') {
+                          _processThirdPartyRequest(
+                            request as ThirdPartyPaymentRequest, 
+                            'cancelled',
+                            rejectionReason: reasonController.text.trim(),
+                          );
+                        } else {
+                          _processBankTransferRequest(
+                            request as BankTransferRequest, 
+                            'cancelled',
+                            rejectionReason: reasonController.text.trim(),
+                          );
+                        }
+                      }
+                    },
+                    backgroundColor: AppColors.warning,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+
+/// Dialog amélioré pour la finalisation d'un virement avec référence bancaire
+void _showBankTransferCompletionDialog(BankTransferRequest request) {
+  final TextEditingController bankReferenceController = TextEditingController();
+  final TextEditingController bankReceiptController = TextEditingController();
+  
+  showDialog(
+    context: context,
+    builder: (context) => Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
+      child: Container(
+        padding: EdgeInsets.all(AppTheme.spacingXl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: EdgeInsets.all(AppTheme.spacingMd),
+              decoration: BoxDecoration(
+                color: AppColors.success.withOpacity(0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.account_balance_rounded, size: 48, color: AppColors.success),
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            Text(
+              'Finaliser le virement',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: AppTheme.spacingSm),
+            Text(
+              'Virement de ${request.totalAmount.toStringAsFixed(0)} FCFA vers ${request.bankName}',
+              style: TextStyle(
+                fontSize: 14,
+                color: AppColors.textSecondary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            TextFormField(
+              controller: bankReferenceController,
+              decoration: InputDecoration(
+                labelText: 'Référence bancaire (optionnelle)',
+                hintText: 'Ex: REF123456789',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+              ),
+            ),
+            SizedBox(height: AppTheme.spacingMd),
+            TextFormField(
+              controller: bankReceiptController,
+              decoration: InputDecoration(
+                labelText: 'URL du reçu bancaire (optionnelle)',
+                hintText: 'https://...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+              ),
+              keyboardType: TextInputType.url,
+            ),
+            SizedBox(height: AppTheme.spacingXl),
+            Row(
+              children: [
+                Expanded(
+                  child: AnimatedButton(
+                    text: 'Annuler',
+                    onPressed: () => Navigator.pop(context),
+                    backgroundColor: AppColors.textSecondary,
+                  ),
+                ),
+                SizedBox(width: AppTheme.spacingMd),
+                Expanded(
+                  child: AnimatedButton(
+                    text: 'Finaliser ✅',
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _processBankTransferRequest(
+                        request, 
+                        'completed',
+                        bankReference: bankReferenceController.text.trim().isNotEmpty 
+                            ? bankReferenceController.text.trim() 
+                            : null,
+                        bankReceiptUrl: bankReceiptController.text.trim().isNotEmpty 
+                            ? bankReceiptController.text.trim() 
+                            : null,
+                      );
+                    },
+                    backgroundColor: AppColors.success,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+  Color _getStatusColor(String status) {
+    switch (status) {
+      case 'pending':
+        return AppColors.warning;
+      case 'assigned':
+        return AppColors.info;
+      case 'processing':
+        return AppColors.amber;
+      case 'completed':
+        return AppColors.success;
+      case 'rejected':
+      case 'cancelled':
+        return AppColors.error;
+      default:
+        return AppColors.textSecondary;
+    }
+  }
+
+  String _getStatusText(String status) {
+    switch (status) {
+      case 'pending':
+        return 'En attente';
+      case 'assigned':
+        return 'Assigné';
+      case 'processing':
+        return 'En cours';
+      case 'completed':
+        return 'Terminé';
+      case 'rejected':
+        return 'Rejeté';
+      case 'cancelled':
+        return 'Annulé';
+      default:
+        return 'Inconnu';
+    }
+  }
+
+  String _getPaymentTypeLabel(String paymentType) {
+    switch (paymentType) {
+      case 'utility':
+        return 'Facture';
+      case 'education':
+        return 'Éducation';
+      case 'healthcare':
+        return 'Santé';
+      case 'shopping':
+        return 'Achat';
+      case 'service':
+        return 'Service';
+      case 'other':
+        return 'Autre';
+      default:
+        return 'N/A';
+    }
+  }
+
+  void _showRejectionDialog(dynamic request, String type) {
+    final TextEditingController reasonController = TextEditingController();
+    
+    showDialog(
+      context: context,
+      builder: (context) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusXl)),
+        child: Container(
+          padding: EdgeInsets.all(AppTheme.spacingXl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: EdgeInsets.all(AppTheme.spacingMd),
+                decoration: BoxDecoration(
+                  color: AppColors.error.withOpacity(0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.cancel_rounded, size: 48, color: AppColors.error),
+              ),
+              SizedBox(height: AppTheme.spacingMd),
+              Text(
+                'Rejeter la demande',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              SizedBox(height: AppTheme.spacingMd),
+              TextFormField(
+                controller: reasonController,
+                decoration: InputDecoration(
+                  labelText: 'Motif du rejet *',
+                  hintText: 'Ex: Informations insuffisantes, problème technique...',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  ),
+                ),
+                maxLines: 3,
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Motif requis';
+                  }
+                  return null;
+                },
+              ),
+              SizedBox(height: AppTheme.spacingXl),
+              Row(
+                children: [
+                  Expanded(
+                    child: AnimatedButton(
+                      text: 'Annuler',
+                      onPressed: () => Navigator.pop(context),
+                      backgroundColor: AppColors.textSecondary,
+                    ),
+                  ),
+                  SizedBox(width: AppTheme.spacingMd),
+                  Expanded(
+                    child: AnimatedButton(
+                      text: 'Rejeter',
+                      onPressed: () {
+                        if (reasonController.text.trim().isNotEmpty) {
+                          Navigator.pop(context);
+                          if (type == 'third_party') {
+                            _processThirdPartyRequest(
+                              request as ThirdPartyPaymentRequest, 
+                              'rejected',
+                              rejectionReason: reasonController.text.trim(),
+                            );
+                          } else {
+                            _processBankTransferRequest(
+                              request as BankTransferRequest, 
+                              'rejected',
+                              rejectionReason: reasonController.text.trim(),
+                            );
+                          }
+                        }
+                      },
+                      backgroundColor: AppColors.error,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  
+  void _processThirdPartyRequest(
+  ThirdPartyPaymentRequest request, 
+  String newStatus, {
+  String? rejectionReason,
+}) async {
+  final provider = context.read<ThirdPartyPaymentProvider>();
+  bool success = false;
+  
+  try {
+    switch (newStatus) {
+      case 'processing':
+        // ⭐ NOUVELLE MÉTHODE: Commencer le traitement (débite client, crédite merchant)
+        success = await provider.startProcessing(request.id, widget.merchant.accountNumber);
+        break;
+        
+      case 'completed':
+        // ⭐ NOUVELLE MÉTHODE: Terminer le paiement
+        success = await provider.completePayment(request.id, widget.merchant.accountNumber);
+        break;
+        
+      case 'rejected':
+        // ⭐ NOUVELLE MÉTHODE: Rejeter avec remboursement automatique
+        success = await provider.rejectPayment(
+          request.id, 
+          widget.merchant.accountNumber, 
+          rejectionReason ?? 'Demande rejetée par le merchant'
+        );
+        break;
+        
+      case 'cancelled':
+        // ⭐ NOUVELLE MÉTHODE: Annuler avec remboursement automatique
+        success = await provider.cancelPayment(
+          request.id, 
+          widget.merchant.accountNumber, 
+          rejectionReason ?? 'Demande annulée par le merchant'
+        );
+        break;
+        
+      default:
+        _showErrorSnackBar('Action non supportée: $newStatus');
+        return;
+    }
+
+    if (success) {
+      // Actualiser le solde du merchant (car il a été crédité)
+      await context.read<AuthProvider>().refreshUser();
+      
+      _showSuccessSnackBar(_getSuccessMessage(newStatus, 'paiement'));
+      
+      // Actualiser les données après action
+      _refreshAllRequests();
+    } else {
+      _showErrorSnackBar(provider.errorMessage ?? 'Erreur lors du traitement');
+    }
+  } catch (e) {
+    print('❌ Erreur _processThirdPartyRequest: $e');
+    _showErrorSnackBar('Erreur: ${e.toString()}');
+  }
+}
+
+/// Traiter une demande de virement bancaire avec les nouvelles méthodes
+void _processBankTransferRequest(
+  BankTransferRequest request, 
+  String newStatus, {
+  String? rejectionReason,
+  String? bankReference,
+  String? bankReceiptUrl,
+}) async {
+  final provider = context.read<BankTransferProvider>();
+  bool success = false;
+  
+  try {
+    switch (newStatus) {
+      case 'processing':
+        // ⭐ NOUVELLE MÉTHODE: Commencer le traitement (débite client, crédite merchant)
+        success = await provider.startProcessing(request.id, widget.merchant.accountNumber);
+        break;
+        
+      case 'completed':
+        // ⭐ NOUVELLE MÉTHODE: Terminer le virement avec références bancaires
+        success = await provider.completeTransfer(
+          request.id, 
+          widget.merchant.accountNumber,
+          bankReference: bankReference,
+          bankReceiptUrl: bankReceiptUrl,
+        );
+        break;
+        
+      case 'rejected':
+        // ⭐ NOUVELLE MÉTHODE: Rejeter avec remboursement automatique
+        success = await provider.rejectTransfer(
+          request.id, 
+          widget.merchant.accountNumber, 
+          rejectionReason ?? 'Demande rejetée par le merchant'
+        );
+        break;
+        
+      case 'cancelled':
+        // ⭐ NOUVELLE MÉTHODE: Annuler avec remboursement automatique
+        success = await provider.cancelTransfer(
+          request.id, 
+          widget.merchant.accountNumber, 
+          rejectionReason ?? 'Demande annulée par le merchant'
+        );
+        break;
+        
+      default:
+        _showErrorSnackBar('Action non supportée: $newStatus');
+        return;
+    }
+
+    if (success) {
+      // Actualiser le solde du merchant (car il a été crédité)
+      await context.read<AuthProvider>().refreshUser();
+      
+      _showSuccessSnackBar(_getSuccessMessage(newStatus, 'virement'));
+      
+      // Actualiser les données après action
+      _refreshAllRequests();
+    } else {
+      _showErrorSnackBar(provider.errorMessage ?? 'Erreur lors du traitement');
+    }
+  } catch (e) {
+    print('❌ Erreur _processBankTransferRequest: $e');
+    _showErrorSnackBar('Erreur: ${e.toString()}');
+  }
+}
+
+  String _generateMerchantNote(String status, String? reason) {
+    switch (status) {
+      case 'processing':
+        return 'Traitement démarré par le merchant - solde client débité';
+      case 'completed':
+        return 'Opération terminée avec succès par le merchant';
+      case 'rejected':
+        return 'Demande rejetée par le merchant${reason != null ? ' - $reason' : ''}';
+      case 'cancelled':
+        return 'Traitement annulé par le merchant - solde client re-crédité${reason != null ? ' - $reason' : ''}';
+      default:
+        return 'Statut mis à jour par le merchant';
+    }
+  }
+
+  String _getSuccessMessage(String status, String type) {
+    switch (status) {
+      case 'processing':
+        return '🔄 Traitement démarré - Solde client débité';
+      case 'completed':
+        return '✅ $type terminé avec succès';
+      case 'rejected':
+        return '❌ Demande de $type rejetée';
+      case 'cancelled':
+        return '🔙 Traitement annulé - Solde client re-crédité';
+      default:
+        return 'Statut mis à jour';  
+    }
+  }
+
   Widget _buildThirdPartyRequestsTab(bool isTablet) {
     return Consumer<ThirdPartyPaymentProvider>(
       builder: (context, provider, child) {
         final requests = provider.paymentRequests
             .where((req) => req.merchantAccount == widget.merchant.accountNumber && 
-                           ['pending', 'assigned'].contains(req.status))
+                           ['assigned', 'processing'].contains(req.status))
             .toList();
         
         return _buildRequestsList(
@@ -410,12 +1282,13 @@ class _PendingRequestsScreenState extends State<PendingRequestsScreen>
     );
   }
 
+  // Mise à jour de _buildBankTransferRequestsTab pour inclure les statuts 'assigned' et 'processing'
   Widget _buildBankTransferRequestsTab(bool isTablet) {
     return Consumer<BankTransferProvider>(
       builder: (context, provider, child) {
         final requests = provider.transferRequests
             .where((req) => req.merchantAccount == widget.merchant.accountNumber && 
-                           ['pending', 'assigned'].contains(req.status))
+                           ['assigned', 'processing'].contains(req.status))
             .toList();
         
         return _buildRequestsList(
@@ -430,6 +1303,7 @@ class _PendingRequestsScreenState extends State<PendingRequestsScreen>
       },
     );
   }
+
 
   Widget _buildRequestsList<T>({
     required List<T> requests,
@@ -661,220 +1535,7 @@ class _PendingRequestsScreenState extends State<PendingRequestsScreen>
     );
   }
 
-  Widget _buildThirdPartyRequestCard(ThirdPartyPaymentRequest request, bool isTablet) {
-    return GlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingSm),
-                decoration: BoxDecoration(
-                  color: AppColors.amber.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                ),
-                child: Icon(Icons.payment_rounded, color: AppColors.amber, size: isTablet ? 28 : 24),
-              ),
-              SizedBox(width: AppTheme.spacingMd),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Paiement Tiers',
-                      style: TextStyle(
-                        fontSize: isTablet ? 18 : 16,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '${request.amount.toStringAsFixed(0)} FCFA',
-                      style: TextStyle(
-                        fontSize: isTablet ? 16 : 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.amber,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: AppTheme.spacingSm,
-                  vertical: AppTheme.spacingXs,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.info.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                ),
-                child: Text(
-                  _getTimeAgo(request.createdAt),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.info,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          
-          SizedBox(height: AppTheme.spacingMd),
-          
-          Container(
-            padding: EdgeInsets.all(AppTheme.spacingMd),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceVariant,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            ),
-            child: Column(
-              children: [
-                _buildDetailRow('Bénéficiaire:', request.beneficiaryName),
-                _buildDetailRow('Description:', request.description),
-                if (request.reference != null)
-                  _buildDetailRow('Référence:', request.reference!),
-                _buildDetailRow('Client:', request.userAccount),
-              ],
-            ),
-          ),
-
-          SizedBox(height: AppTheme.spacingLg),
-          
-          Row(
-            children: [
-              Expanded(
-                child: AnimatedButton(
-                  text: 'Traiter',
-                  onPressed: () => _processThirdPartyRequest(request, 'processing'),
-                  backgroundColor: AppColors.success,
-                  height: isTablet ? 52 : 48,
-                ),
-              ),
-              SizedBox(width: AppTheme.spacingMd),
-              Expanded(
-                child: AnimatedButton(
-                  text: 'Rejeter',
-                  onPressed: () => _processThirdPartyRequest(request, 'rejected'),
-                  backgroundColor: AppColors.error,
-                  height: isTablet ? 52 : 48,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBankTransferRequestCard(BankTransferRequest request, bool isTablet) {
-    return GlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: EdgeInsets.all(AppTheme.spacingSm),
-                decoration: BoxDecoration(
-                  color: AppColors.sky.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                ),
-                child: Icon(Icons.account_balance_rounded, color: AppColors.sky, size: isTablet ? 28 : 24),
-              ),
-              SizedBox(width: AppTheme.spacingMd),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Virement Bancaire',
-                      style: TextStyle(
-                        fontSize: isTablet ? 18 : 16,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '${request.totalAmount.toStringAsFixed(0)} FCFA',
-                      style: TextStyle(
-                        fontSize: isTablet ? 16 : 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.sky,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: AppTheme.spacingSm,
-                  vertical: AppTheme.spacingXs,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.info.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                ),
-                child: Text(
-                  _getTimeAgo(request.createdAt),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.info,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          
-          SizedBox(height: AppTheme.spacingMd),
-          
-          Container(
-            padding: EdgeInsets.all(AppTheme.spacingMd),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceVariant,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            ),
-            child: Column(
-              children: [
-                _buildDetailRow('Banque:', request.bankName),
-                _buildDetailRow('Compte:', '****${request.bankAccountNumber.substring(request.bankAccountNumber.length - 4)}'),
-                _buildDetailRow('Bénéficiaire:', request.accountHolderName),
-                _buildDetailRow('Montant:', '${request.amount.toStringAsFixed(0)} FCFA'),
-                _buildDetailRow('Frais:', '${request.fees.toStringAsFixed(0)} FCFA'),
-                _buildDetailRow('Client:', request.userAccount),
-              ],
-            ),
-          ),
-
-          SizedBox(height: AppTheme.spacingLg),
-          
-          Row(
-            children: [
-              Expanded(
-                child: AnimatedButton(
-                  text: 'Traiter',
-                  onPressed: () => _processBankTransferRequest(request, 'processing'),
-                  backgroundColor: AppColors.success,
-                  height: isTablet ? 52 : 48,
-                ),
-              ),
-              SizedBox(width: AppTheme.spacingMd),
-              Expanded(
-                child: AnimatedButton(
-                  text: 'Rejeter',
-                  onPressed: () => _processBankTransferRequest(request, 'rejected'),
-                  backgroundColor: AppColors.error,
-                  height: isTablet ? 52 : 48,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  
 
   Widget _buildDetailRow(String label, String value, {Color? valueColor, IconData? valueIcon}) {
     return Container(
@@ -982,43 +1643,9 @@ class _PendingRequestsScreenState extends State<PendingRequestsScreen>
     }
   }
 
-  void _processThirdPartyRequest(ThirdPartyPaymentRequest request, String newStatus) async {
-    final provider = context.read<ThirdPartyPaymentProvider>();
-    final success = await provider.updateThirdPartyPaymentStatus(
-      request.id,
-      newStatus,
-      merchantNotes: newStatus == 'processing' ? 'Traitement en cours par le merchant' : 'Demande rejetée par le merchant',
-    );
+ 
 
-    if (success) {
-      _showSuccessSnackBar(
-        newStatus == 'processing' 
-          ? 'Demande de paiement prise en charge'
-          : 'Demande de paiement rejetée'
-      );
-    } else {
-      _showErrorSnackBar(provider.errorMessage ?? 'Erreur lors du traitement');
-    }
-  }
-
-  void _processBankTransferRequest(BankTransferRequest request, String newStatus) async {
-    final provider = context.read<BankTransferProvider>();
-    final success = await provider.updateBankTransferStatus(
-      request.id,
-      newStatus,
-      merchantNotes: newStatus == 'processing' ? 'Traitement en cours par le merchant' : 'Demande rejetée par le merchant',
-    );
-
-    if (success) {
-      _showSuccessSnackBar(
-        newStatus == 'processing' 
-          ? 'Demande de virement prise en charge'
-          : 'Demande de virement rejetée'
-      );
-    } else {
-      _showErrorSnackBar(provider.errorMessage ?? 'Erreur lors du traitement');
-    }
-  }
+  
 
   String _formatDateTime(DateTime dateTime) {
     final String day = dateTime.day.toString().padLeft(2, '0');

@@ -450,12 +450,37 @@ class _ThirdPartyPaymentScreenState extends State<ThirdPartyPaymentScreen> {
               if (amount > AppConstants.maxTransactionAmount) {
                 return 'Montant trop élevé (max: ${AppConstants.maxTransactionAmount.toStringAsFixed(0)} FCFA)';
               }
-              if (amount > widget.user.balance) {
-                return 'Solde insuffisant';
-              }
+              // Note: Pour les paiements tiers, le solde sera débité seulement quand le merchant commencera le traitement
               return null;
             },
             onChanged: (value) => setState(() {}),
+          ),
+          SizedBox(height: AppTheme.spacingMd),
+          Container(
+            padding: EdgeInsets.all(AppTheme.spacingMd),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [AppColors.info.withOpacity(0.1), AppColors.primary.withOpacity(0.1)],
+              ),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(color: AppColors.info.withOpacity(0.3)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline_rounded, color: AppColors.info, size: 20),
+                SizedBox(width: AppTheme.spacingSm),
+                Expanded(
+                  child: Text(
+                    'Votre solde sera débité seulement quand un marchand commencera le traitement de votre demande.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -486,11 +511,15 @@ class _ThirdPartyPaymentScreenState extends State<ThirdPartyPaymentScreen> {
               ),
               filled: true,
               fillColor: AppColors.surface,
+              hintText: 'Ex: Paiement facture électricité mois de janvier',
             ),
             maxLines: 3,
             validator: (value) {
               if (value == null || value.trim().isEmpty) {
                 return 'Description requise';
+              }
+              if (value.trim().length < 10) {
+                return 'Description trop courte (minimum 10 caractères)';
               }
               return null;
             },
@@ -507,6 +536,7 @@ class _ThirdPartyPaymentScreenState extends State<ThirdPartyPaymentScreen> {
               ),
               filled: true,
               fillColor: AppColors.surface,
+              hintText: 'Ex: FAC-2024-001, REF-123456',
             ),
           ),
         ],
@@ -558,6 +588,8 @@ class _ThirdPartyPaymentScreenState extends State<ThirdPartyPaymentScreen> {
         reference: _referenceController.text.trim().isNotEmpty 
             ? _referenceController.text.trim() 
             : null,
+        paymentType: _selectedPaymentType!, // Ajouter le type de paiement
+        status: 'pending', // Commence par pending
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
       );
@@ -566,14 +598,18 @@ class _ThirdPartyPaymentScreenState extends State<ThirdPartyPaymentScreen> {
       final success = await context.read<ThirdPartyPaymentProvider>().addThirdPartyPaymentRequest(request);
 
       if (success) {
-        // Envoyer une notification
-        await _notificationService.sendThirdPartyPaymentNotification(
-          userAccount: widget.user.accountNumber,
-          beneficiaryName: request.beneficiaryName,
-          amount: amount,
-          description: request.description,
-          requestId: request.id,
-        );
+        // Envoyer une notification (si le service existe)
+        try {
+          await _notificationService.sendThirdPartyPaymentNotification(
+            userAccount: widget.user.accountNumber,
+            beneficiaryName: request.beneficiaryName,
+            amount: amount,
+            description: request.description,
+            requestId: request.id,
+          );
+        } catch (e) {
+          print('⚠️ Notification non envoyée: $e');
+        }
 
         _showSuccessDialog(request);
       } else {
@@ -665,11 +701,11 @@ class _ThirdPartyPaymentScreenState extends State<ThirdPartyPaymentScreen> {
               Container(
                 padding: EdgeInsets.all(AppTheme.spacingSm),
                 decoration: BoxDecoration(
-                  color: AppColors.warning.withOpacity(0.1),
+                  color: AppColors.info.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                 ),
                 child: Text(
-                  'Votre solde sera débité une fois qu\'un marchand prendra en charge votre demande. Délai maximum: 3 jours.',
+                  '✅ Votre demande est en attente d\'assignation à un marchand.\n\n⏱️ Votre solde sera débité uniquement quand un marchand commencera le traitement.\n\n📧 Vous recevrez une notification à chaque étape.',
                   style: TextStyle(
                     fontSize: 12,
                     color: AppColors.textSecondary,
